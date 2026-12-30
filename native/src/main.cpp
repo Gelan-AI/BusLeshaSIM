@@ -1,0 +1,614 @@
+#include "game.hpp"
+#include "world.hpp"
+#include "raymath.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr Color back{16,20,24,255}, surface{25,31,37,255}, outline{48,58,65,255};
+constexpr Color white{238,241,232,255}, muted{159,174,177,255}, quiet{111,130,138,255};
+constexpr Color lime{214,245,114,255}, greenish{34,48,33,255}, ink{30,44,21,255};
+constexpr Color header{20,25,30,255};
+constexpr float uiW=1600,uiH=900;
+const Rectangle mapRect{443,177,1114,602};
+
+Color alpha(Color c,int a){c.a=static_cast<unsigned char>(a);return c;}
+void roundBox(Rectangle r,Color color,float radius=10) {
+    DrawRectangleRounded(r,std::min(1.0f,2*radius/std::min(r.width,r.height)),9,color);
+}
+void outlineBox(Rectangle r,Color color=outline,float radius=10,float line=1) {
+    DrawRectangleRoundedLinesEx(r,std::min(1.0f,2*radius/std::min(r.width,r.height)),9,line,color);
+}
+void panel(Rectangle r,Color fill=surface,Color border=outline,float radius=11) {roundBox(r,fill,radius);outlineBox(r,border,radius);}
+Vector2 vec(Point p){return {p.x,p.z};}
+std::string meters(float distance) {
+    if(distance<1000)return std::to_string(int(std::max(0.f,distance)+.5f))+" м";
+    char count[32];std::snprintf(count,sizeof count,"%.1f",std::max(0.f,distance)/1000);
+    std::string number(count);std::replace(number.begin(),number.end(),'.',',');
+    return number+" км";
+}
+std::string stops(int n) {const int last=n%10,teens=n%100;return std::to_string(n)+(teens>=11&&teens<=14?" остановок":last==1?" остановка":last>=2&&last<=4?" остановки":" остановок");}
+std::filesystem::path utfPath(const char* s) {return std::filesystem::path(reinterpret_cast<const char8_t*>(s));}
+enum class Screen{Dispatch,Trip,Pause,Finish,Help};
+
+struct UI {
+    Font regular{},bold{};
+    float scale{1};
+    Vector2 offset{},mouse{};
+    bool hit=false;
+    Camera2D camera{};
+    explicit UI(const Assets& root) {
+        std::vector<int> chars;
+        for(int i=32;i<127;i++)chars.push_back(i);
+        for(int i=0x400;i<0x460;i++)chars.push_back(i);
+        for(int i:{0xAB,0xBB,0xB0,0xB7,0x2013,0x2014,0x2116,0x2192,0x2190,0x2191,0x2193,0x2026,0x25B6,0x2039,0x203A,0x2212,0x2299,0x2161})chars.push_back(i);
+        regular=root.font("noto.ttf",58,chars.data(),int(chars.size()));
+        bold=root.font("noto-bold.ttf",66,chars.data(),int(chars.size()));
+        if(regular.texture.id!=GetFontDefault().texture.id)SetTextureFilter(regular.texture,TEXTURE_FILTER_BILINEAR);
+        if(bold.texture.id!=GetFontDefault().texture.id)SetTextureFilter(bold.texture,TEXTURE_FILTER_BILINEAR);
+    }
+    ~UI(){UnloadFont(regular);UnloadFont(bold);}
+    void capture() {
+        scale=std::min(GetScreenWidth()/uiW,GetScreenHeight()/uiH);
+        offset={(GetScreenWidth()-uiW*scale)*.5f,(GetScreenHeight()-uiH*scale)*.5f};
+        camera={offset,{0,0},0,scale};
+        mouse=GetScreenToWorld2D(GetMousePosition(),camera);
+        hit=IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    }
+    void begin()const{BeginMode2D(camera);}
+    void end()const{EndMode2D();}
+    void text(std::string s,float x,float y,float size,Color color=white,bool heavy=false) const {
+        DrawTextEx(heavy?bold:regular,s.c_str(),{x,y},size,0,color);
+    }
+    float width(const std::string& s,float size,bool heavy=false)const{return MeasureTextEx(heavy?bold:regular,s.c_str(),size,0).x;}
+    void center(const std::string& s,float x,float y,float size,Color color=white,bool heavy=false)const{text(s,x-width(s,size,heavy)/2,y,size,color,heavy);}
+    bool over(Rectangle r)const{return CheckCollisionPointRec(mouse,r);}
+    bool button(Rectangle r,std::string label,bool primary=false, bool enabled=true) const {
+        const auto color=enabled?(primary?(over(r)?Color{229,252,159,255}:lime):(over(r)?Color{45,56,62,255}:surface)):Color{32,39,43,255};
+        panel(r,color,primary?color:outline,9);
+        center(label,r.x+r.width*.5f,r.y+(r.height-20)*.5f,20,enabled?(primary?ink:white):quiet,true);
+        return enabled&&over(r)&&hit;
+    }
+    void key(std::string s,float x,float y,float width=27)const{
+        panel({x,y,width,25},{39,48,57,255},{76,90,94,255},5);
+        center(s,x+width/2,y+5,14,{204,215,210,255},true);
+    }
+    void logo(float x,float y) const {
+        roundBox({x,y,46,46},lime,11);
+        outlineBox({x+10,y+9,26,25},ink,5,2);
+        DrawLineEx({x+10,y+22},{x+36,y+22},2,ink);
+        DrawCircle(int(x+15),int(y+27),1.6f,ink);
+        DrawCircle(int(x+31),int(y+27),1.6f,ink);
+        DrawLineEx({x+14,y+32},{x+14,y+36},3,ink);
+        DrawLineEx({x+32,y+32},{x+32,y+36},3,ink);
+    }
+};
+
+struct TopMap {
+    const Map& map;
+    RenderTexture2D texture{};
+    float zoom=.05f;
+    Point target{};
+    Point dragPoint{},dragMap{};
+    bool dragging=false,dirty=true;
+    int selected=-1;
+    TopMap(const Map& content):map(content) {texture=LoadRenderTexture(int(mapRect.width),int(mapRect.height));SetTextureFilter(texture.texture,TEXTURE_FILTER_BILINEAR);}
+    ~TopMap(){UnloadRenderTexture(texture);}
+    void fit(int route) {
+        selected=route;
+        const auto b=map.routes[route].bounds;
+        target={(b.left+b.right)/2,(b.top+b.bottom)/2};
+        zoom=std::min({(mapRect.width*.79f)/(b.right-b.left),(mapRect.height*.72f)/(b.bottom-b.top),.16f});
+        dirty=true;
+    }
+    void focus(Point p) {target=p;zoom=std::max(.22f,zoom);dirty=true;}
+    void factor(float multiplier,Point where={mapRect.width/2,mapRect.height/2}) {
+        auto actual=std::clamp(zoom*multiplier,.013f,1.25f);
+        target=target+(where-Point{mapRect.width/2,mapRect.height/2})*(1/zoom-1/actual);
+        zoom=actual;dirty=true;
+    }
+    void input(const UI& ui, bool blocked) {
+        const bool available=ui.over(mapRect)&&!blocked;
+        if(available&&GetMouseWheelMove()!=0)factor(std::pow(1.26f,GetMouseWheelMove()),{ui.mouse.x-mapRect.x,ui.mouse.y-mapRect.y});
+        if(available&&ui.hit&&ui.mouse.x<mapRect.x+mapRect.width-52){
+            dragging=true;dragPoint={ui.mouse.x,ui.mouse.y};dragMap=target;
+        }
+        if(IsMouseButtonUp(MOUSE_BUTTON_LEFT))dragging=false;
+        if(dragging) {
+            target=dragMap-(Point{ui.mouse.x,ui.mouse.y}-dragPoint)*(1/zoom);
+            dirty=true;
+        }
+    }
+    static void section(const Feature& feature,Point origin,float scale,Rectangle field,Color color) {
+        auto screen=[&](Point p){return vec((p-origin)*scale+Point{field.x,field.y});};
+        float ymin=std::max(field.y,(feature.bounds.top-origin.z)*scale+field.y);
+        float ymax=std::min(field.y+field.height,(feature.bounds.bottom-origin.z)*scale+field.y);
+        if(ymax<=ymin)return;
+        std::vector<Vector2> points;points.reserve(feature.points.size());
+        for(auto p:feature.points)points.push_back(screen(p));
+        std::vector<float> hits;hits.reserve(16);
+        const int stride=feature.points.size()>80?1:2;
+        for(int y=int(ymin);y<int(ymax)+1;y+=stride){
+            hits.clear();
+            float scan=y+.5f;
+            for(std::size_t i=0,j=points.size()-1;i<points.size();j=i++){
+                const auto a=points[i],b=points[j];
+                if((a.y>scan)==(b.y>scan))continue;
+                hits.push_back(a.x+(scan-a.y)*(b.x-a.x)/(b.y-a.y));
+            }
+            std::sort(hits.begin(),hits.end());
+            for(std::size_t x=1;x<hits.size();x+=2) {
+                float xa=std::max(field.x,hits[x-1]),xb=std::min(field.x+field.width,hits[x]);
+                if(xb>xa)DrawRectangleRec({xa,float(y),xb-xa,float(stride)},color);
+            }
+        }
+    }
+    void drawLayer(const UI& ui,Rectangle field,Point center,float scale,const Route& route,bool labels,Point player={1e6f,1e6f})const{
+        const Point start=center-Point{field.width,field.height}*(.5f/scale);
+        const Bounds view{start.x,start.z,start.x+field.width/scale,start.z+field.height/scale};
+        auto drawPoint=[&](Point p){return vec((p-start)*scale+Point{field.x,field.y});};
+        DrawRectangleRec(field,{32,41,49,255});
+        if(labels) {
+            constexpr int grid=31;
+            for(int y=0;y<field.height;y+=grid)for(int x=0;x<field.width;x+=grid){
+                const Point p=start+Point{float(x+grid*.5f),float(y+grid*.5f)}*(1/scale);
+                const auto elevation=map.terrain.at(p);
+                auto component=static_cast<unsigned char>(std::clamp((elevation-175)*.084f,0.0f,23.0f));
+                DrawRectangleRec({field.x+x,field.y+y,std::min(float(grid),field.width-x),std::min(float(grid),field.height-y)},{static_cast<unsigned char>(30+component/2),static_cast<unsigned char>(38+component),static_cast<unsigned char>(45+component),255});
+            }
+        }
+        const auto& land=labels?map.land:map.localLand;
+        const auto& water=labels?map.water:map.localWater;
+        const auto& roads=labels?map.roads:map.localRoads;
+        for(const auto& f:land)if(f.points.size()>2&&f.bounds.touches(view)){
+            const Color tint=f.kind==1?Color{39,56,54,255}:f.kind==2?Color{55,54,60,255}:Color{48,57,63,255};
+            section(f,start,scale,field,tint);
+        }
+        for(const auto& f:water)if(f.points.size()>2&&f.bounds.touches(view))section(f,start,scale,field,{26,62,78,255});
+        if(labels&&scale>.19f)for(const auto& f:map.buildings)if(f.bounds.touches(view))section(f,start,scale,field,{83,88,89,255});
+        const float spacing=scale<.063f?1000:scale<.2f?500:250;
+        if(labels) {
+            Color line={127,153,161,19};
+            for(float x=std::ceil(view.left/spacing)*spacing;x<view.right;x+=spacing) {
+                auto p=drawPoint({x,start.z});DrawLineV(p,{p.x,p.y+field.height},line);
+            }
+            for(float z=std::ceil(view.top/spacing)*spacing;z<view.bottom;z+=spacing) {
+                auto p=drawPoint({start.x,z});DrawLineV(p,{p.x+field.width,p.y},line);
+            }
+        }
+        const std::array<Color,7> colors{{{74,81,83,255},{79,89,92,255},{90,101,104,255},{101,115,116,255},{110,127,129,255},{125,139,145,255},{92,86,99,255}}};
+        for(const auto& f:roads) {
+            if(f.points.size()<2||!f.bounds.touches(view))continue;
+            const auto idx=std::min(6,int(f.kind));
+            for(std::size_t i=1;i<f.points.size();i++){
+                auto a=drawPoint(f.points[i-1]),b=drawPoint(f.points[i]);
+                if(std::max(a.x,b.x)<field.x||std::min(a.x,b.x)>field.x+field.width||std::max(a.y,b.y)<field.y||std::min(a.y,b.y)>field.y+field.height)continue;
+                DrawLineEx(a,b,idx==0?.64f:.69f+std::min(1.4f,scale*idx*1.6f),colors[idx]);
+            }
+        }
+        if(labels) {
+            std::vector<Vector2> used;
+            for(const auto& label:map.labels) {
+                const Vector2 p=drawPoint(label.point);
+                if(p.x<field.x+56||p.x>field.x+field.width-66||p.y<field.y+55||p.y>field.y+field.height-31)continue;
+                if(std::any_of(used.begin(),used.end(),[&](Vector2 b){return std::abs(p.x-b.x)<125&&std::abs(p.y-b.y)<25;}))continue;
+                used.push_back(p);
+                ui.center(label.name,p.x,p.y-4,12,{156,176,185,255},true);
+            }
+        }
+        for(float weight:{7.f,3.8f}) {
+            for(std::size_t i=1;i<route.shape.size();i++){
+                auto a=drawPoint(route.shape[i-1]),b=drawPoint(route.shape[i]);
+                if(std::max(a.x,b.x)<field.x||std::min(a.x,b.x)>field.x+field.width||std::max(a.y,b.y)<field.y||std::min(a.y,b.y)>field.y+field.height)continue;
+                DrawLineEx(a,b,labels?weight:weight*.67f,weight>5?Color{26,44,32,255}:lime);
+            }
+        }
+        for(std::size_t i=0;i<route.stops.size();i++){
+            const auto p=drawPoint(route.stops[i].road);
+            if(!CheckCollisionPointRec(p,field))continue;
+            bool terminal=i==0||i+1==route.stops.size();
+            DrawCircleV(p,terminal?8:4,terminal?lime:ink);
+            DrawCircleV(p,terminal?5.2f:2.4f,terminal?back:white);
+            if(terminal&&labels){
+                const std::string& text=i==0?route.start:route.end;
+                float w=ui.width(text,15,true)+22;
+                float x=std::clamp(p.x-w/2,field.x+7,field.x+field.width-w-7);
+                float y=std::clamp(p.y-41,field.y+6,field.y+field.height-39);
+                panel({x,y,w,28},{20,29,30,255},{124,151,82,255},5);
+                ui.text(text,x+11,y+4,15,white,true);
+            }
+        }
+        if(player.x!=1e6f) {
+            auto p=drawPoint(player);DrawCircleV(p,7,ink);DrawCircleV(p,4.6f,white);
+        }
+    }
+    void update(const UI& ui) {
+        if(!dirty||selected<0)return;
+        BeginTextureMode(texture);
+        ClearBackground(back);
+        drawLayer(ui,{0,0,mapRect.width,mapRect.height},target,zoom,map.routes[selected],true);
+        EndTextureMode();
+        dirty=false;
+    }
+    void draw() const {
+        DrawTexturePro(texture.texture,{0,0,float(texture.texture.width),-float(texture.texture.height)},mapRect,{0,0},0,WHITE);
+    }
+};
+
+struct Motor {
+    bool valid=false,muted=false;
+    AudioStream stream{};
+    float p1{},p2{},noise{};
+    unsigned seed=0x518a9c3;
+    std::array<short,1024> sound{};
+    Motor() {
+        InitAudioDevice();
+        valid=IsAudioDeviceReady();
+        if(valid){SetAudioStreamBufferSizeDefault(1024);stream=LoadAudioStream(22050,16,1);valid=IsAudioStreamValid(stream);}
+    }
+    ~Motor(){if(valid)UnloadAudioStream(stream);if(IsAudioDeviceReady())CloseAudioDevice();}
+    void update(const Trip* trip,bool active) {
+        if(!valid)return;
+        if(!active||!trip||muted){if(IsAudioStreamPlaying(stream))PauseAudioStream(stream);return;}
+        if(!IsAudioStreamPlaying(stream))ResumeAudioStream(stream);
+        if(!IsAudioStreamPlaying(stream))PlayAudioStream(stream);
+        if(!IsAudioStreamProcessed(stream))return;
+        const float speed=trip->speed;
+        const float delta=2*3.14159265f/22050;
+        for(auto& pcm:sound) {
+            p1=std::fmod(p1+(34+speed*3.65f)*delta,6.2831853f);
+            p2=std::fmod(p2+(18+speed*1.3f)*delta,6.2831853f);
+            seed=1664525u*seed+1013904223u;
+            noise=std::lerp(noise,float(int(seed>>16)-32768)/32768,.14f);
+            pcm=short((std::sin(p1)*.52f+std::sin(p1*2)*.24f+std::sin(p2)*.16f+noise*(.15f+speed*.04f))*(660+speed*65));
+        }
+        UpdateAudioStream(stream,sound.data(),int(sound.size()));
+    }
+};
+
+class Game {
+    const Map& map;
+    UI ui;
+    TopMap mapView;
+    World world;
+    Motor motor;
+    std::array<Texture2D,3> pictures{};
+    Texture2D skyTexture{};
+    RenderTexture2D minimap{};
+    Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
+    std::unique_ptr<Trip> trip;
+    int selected=0,model=0,scroll=0;
+    bool stopList=false,assist=true;
+    float viewDistance=1080;
+    float toastTime=0,minimapTime=0;
+    std::string toast;
+public:
+    Game(const Map& m,const Assets& assets):map(m),ui(assets),mapView(m),world(m,assets) {
+        for(int i=0;i<3;i++) {
+            pictures[i]=assets.texture(buses[i].photo);
+            SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
+        }
+        skyTexture=assets.texture("sky.jpg");
+        SetTextureFilter(skyTexture,TEXTURE_FILTER_BILINEAR);
+        minimap=LoadRenderTexture(236,161);
+        mapView.fit(0);
+    }
+    ~Game(){for(auto& t:pictures)if(t.id)UnloadTexture(t);if(skyTexture.id)UnloadTexture(skyTexture);UnloadRenderTexture(minimap);}
+    void say(std::string message) {toast=std::move(message);toastTime=2.6f;}
+    void go() {
+        trip=std::make_unique<Trip>(map.routes[selected],buses[model],assist);screen=Screen::Trip;
+        world.resetCamera();toastTime=0;minimapTime=0;
+    }
+    void select(int route) {
+        selected=(route+int(map.routes.size()))%int(map.routes.size());
+        scroll=0;mapView.fit(selected);
+    }
+    void switchBus(int amount){model=(model+3+amount)%3;}
+    void returnMenu(){trip.reset();screen=Screen::Dispatch;mapView.fit(selected);}
+    void controls() {
+        if(IsKeyPressed(KEY_F11))ToggleBorderlessWindowed();
+        if(IsKeyPressed(KEY_F1)) {
+            if(screen==Screen::Help)screen=prior;
+            else {prior=screen;screen=Screen::Help;}
+            return;
+        }
+        if(screen==Screen::Help){if(IsKeyPressed(KEY_ESCAPE))screen=prior;return;}
+        if(screen==Screen::Dispatch) {
+            for(int i=0;i<3;i++)if(IsKeyPressed(KEY_ONE+i))select(i);
+            if(IsKeyPressed(KEY_UP))select(selected-1);
+            if(IsKeyPressed(KEY_DOWN))select(selected+1);
+            if(IsKeyPressed(KEY_LEFT)||IsKeyPressed(KEY_Q))switchBus(-1);
+            if(IsKeyPressed(KEY_RIGHT)||IsKeyPressed(KEY_E))switchBus(1);
+            if(IsKeyPressed(KEY_ENTER))go();
+            return;
+        }
+        if(screen==Screen::Pause||screen==Screen::Finish){
+            if(IsKeyPressed(KEY_ESCAPE)||IsKeyPressed(KEY_ENTER)) {
+                if(screen==Screen::Pause)screen=Screen::Trip;
+                else returnMenu();
+            }
+            return;
+        }
+        if(!trip)return;
+        if(IsKeyPressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
+        if(IsKeyPressed(KEY_E)){auto status=trip->toggleDoors();if(!status.empty())say(std::move(status));else toastTime=0;}
+        if(IsKeyPressed(KEY_C))world.changeCamera();
+        if(IsKeyPressed(KEY_H)){assist=!assist;trip->assist=assist;say(assist?"Помощь в поворотах включена":"Ручное управление рулём");}
+        if(IsKeyPressed(KEY_R)&&trip->recover())say("Автобус возвращён к текущей остановке");
+        if(IsKeyPressed(KEY_M)){motor.muted=!motor.muted;say(motor.muted?"Звук выключен":"Звук включён");}
+    }
+    void update(float dt) {
+        ui.capture();controls();
+        toastTime=std::max(0.0f,toastTime-dt);
+        if(screen==Screen::Trip&&trip){
+            Inputs input{
+                IsKeyDown(KEY_W)||IsKeyDown(KEY_UP),
+                IsKeyDown(KEY_S)||IsKeyDown(KEY_DOWN)||IsKeyDown(KEY_SPACE),
+                int(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT))-int(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT)),
+            };
+            const int count=std::max(1,int(std::ceil(dt/.019f)));
+            for(int i=0;i<count;i++)trip->update(dt/count,input);
+            if(trip->finished)screen=Screen::Finish;
+        }
+        motor.update(trip.get(),screen==Screen::Trip);
+        if(!trip){
+            mapView.input(ui,stopList&&CheckCollisionPointRec(ui.mouse,{1100,195,388,565}));
+            mapView.update(ui);
+        } else {
+            minimapTime-=dt;
+            if(minimapTime<=0) {
+                BeginTextureMode(minimap);ClearBackground(back);
+                mapView.drawLayer(ui,{0,0,236,161},trip->position,.30f,trip->route,false,trip->position);
+                EndTextureMode();
+                minimapTime=.30f;
+            }
+        }
+    }
+    void sky()const{
+        int w=GetScreenWidth(),h=GetScreenHeight();
+        DrawRectangleGradientV(0,0,w,h,{94,150,194,255},{200,217,217,255});
+        if(skyTexture.id) {
+            const float shift=(.5f+.5f*std::sin(trip->yaw))*skyTexture.width*.18f;
+            DrawTexturePro(skyTexture,{shift,0,skyTexture.width*.82f,float(skyTexture.height)},
+                           {0,0,float(w),float(h)*.69f},{0,0},0,WHITE);
+        }
+    }
+    void dispatch() {
+        DrawRectangle(0,0,int(uiW),int(uiH),back);
+        DrawRectangle(0,0,int(uiW),77,header);
+        DrawLine(0,77,int(uiW),77,outline);
+        ui.logo(43,15);
+        ui.text("НКЗ.ТРАНЗИТ",101,16,24,white,true);
+        ui.text("АВТОБУСНЫЙ СИМУЛЯТОР",102,45,11,muted,true);
+        ui.center("НОВОКУЗНЕЦК  ·  КЕМЕРОВСКАЯ ОБЛАСТЬ",uiW/2,30,14,muted,true);
+        if(ui.button({1379,17,178,42},"Управление")&&screen==Screen::Dispatch){prior=screen;screen=Screen::Help;}
+
+        DrawCircle(49,113,4,lime);
+        ui.text("ДИСПЕТЧЕРСКАЯ",62,103,15,lime,true);
+        ui.text("На линию",41,126,60,white,true);
+        ui.text("Выберите маршрут и автобус,",44,207,18,muted);
+        ui.text("чтобы выйти в рейс по Новокузнецку.",44,233,18,muted);
+
+        ui.text("Маршрут",44,289,23,white,true);
+        ui.text("3 маршрута",333,295,14,quiet);
+        for(int i=0;i<int(map.routes.size());i++) {
+            const auto& route=map.routes[i];
+            Rectangle r{43,325+i*74.f,373,65};
+            const bool active=i==selected;
+            panel(r,active?greenish:surface,active?Color{117,148,72,255}:outline);
+            roundBox({r.x+12,r.y+13,45,39},active?lime:Color{43,54,63,255},8);
+            ui.center(route.number,r.x+34,r.y+17,24,active?ink:white,true);
+            ui.text(route.start+" – "+route.end,r.x+69,r.y+10,17,white,true);
+            ui.text(route.description,r.x+69,r.y+35,13,muted);
+            if(active)DrawCircle(int(r.x+r.width-15),int(r.y+32),3.7f,lime);
+            if(ui.over(r)&&ui.hit&&screen==Screen::Dispatch)select(i);
+        }
+
+        ui.text("Автобус",44,558,23,white,true);
+        if(ui.button({331,553,39,36},"‹")&&screen==Screen::Dispatch)switchBus(-1);
+        if(ui.button({377,553,39,36},"›")&&screen==Screen::Dispatch)switchBus(1);
+        Rectangle vehicle{43,599,373,150};
+        panel(vehicle,{24,30,28,255});
+        const auto& b=buses[model];
+        Texture2D photo=pictures[model];
+        if(photo.id)DrawTexturePro(photo,{0,0,float(photo.width),float(photo.height)},{125,605,286,126},{0,0},0,WHITE);
+        DrawRectangleGradientH(44,600,183,148,{24,30,28,255},{24,30,28,0});
+        DrawRectangleGradientV(44,683,371,64,{20,25,24,0},{20,25,24,249});
+        for(int i=0;i<3;i++)DrawCircleV({364+i*16.f,732},4,i==model?lime:quiet);
+        ui.text(b.type,57,672,12,lime,true);
+        ui.text(b.name,57,691,25,white,true);
+        ui.text(std::to_string(b.capacity)+" пассажиров",57,724,13,muted);
+        if(ui.button({43,772,373,60},"Начать рейс",true)&&screen==Screen::Dispatch)go();
+
+        panel({442,104,1116,724},surface,outline,15);
+        ui.text("НОВОКУЗНЕЦК  ·  КУЗБАСС",462,119,12,muted,true);
+        ui.text("Карта маршрута",461,137,28,white,true);
+        if(ui.button({1365,119,173,43},stopList?"Скрыть список":"Остановки")&&screen==Screen::Dispatch)stopList=!stopList;
+        mapView.draw();
+        panel({458,191,156,32},alpha(back,231),outline,6);
+        DrawCircle(471,207,3,lime);
+        ui.text("53.76° С · 87.12° В",483,198,13,muted,true);
+        panel({1501,192,42,37},surface,outline,9);
+        ui.center("С",1522,195,13,muted,true);
+        DrawTriangle({1522,208},{1516,221},{1528,221},lime);
+        if(ui.button({1501,239,42,37},"+")&&screen==Screen::Dispatch)mapView.factor(1.38f);
+        if(ui.button({1501,281,42,37},"-")&&screen==Screen::Dispatch)mapView.factor(1/1.38f);
+        const Rectangle fit{1501,334,42,37};
+        if(ui.button(fit,"")&&screen==Screen::Dispatch)mapView.fit(selected);
+        DrawCircleLines(1522,352,8,muted);DrawCircle(1522,352,2,lime);
+        panel({458,746,90,23},alpha(back,235),outline,5);
+        float scale=mapView.zoom<.07f?1000:mapView.zoom<.2f?500:100;
+        ui.center(meters(scale),503,749,13,muted);
+        ui.text("© OpenStreetMap",1418,750,13,white);
+
+        if(stopList&&screen==Screen::Dispatch)showStops();
+        DrawLineEx({464,805},{486,805},3,lime);
+        ui.text("Маршрут",493,794,15,muted);
+        DrawCircle(589,805,3.8f,white);
+        ui.text("Остановка",600,794,15,muted);
+        DrawCircle(706,805,6,lime);DrawCircle(706,805,3,back);
+        ui.text("Конечная",719,794,15,muted);
+        const auto& r=map.routes[selected];
+        ui.text(meters(r.distances.back())+"    ·    "+stops(int(r.stops.size())),1298,794,16,white,true);
+        DrawLine(43,856,1557,856,outline);
+        ui.text("НОВОКУЗНЕЦК, РОССИЯ",44,870,12,quiet,true);
+        ui.text("Дороги © OpenStreetMap  ·  Остановки WikiRoutes  ·  Высоты Mapzen / NASA SRTM",987,870,12,quiet);
+    }
+    void showStops() {
+        Rectangle r{1104,190,384,576};
+        panel(r,{26,34,41,254},{77,96,102,255},9);
+        ui.text("Остановки маршрута № "+map.routes[selected].number,1120,204,20,white,true);
+        auto& entries=map.routes[selected].stops;
+        if(ui.over(r))scroll=std::clamp(scroll-int(GetMouseWheelMove()),0,std::max(0,int(entries.size())-13));
+        for(int i=0;i<13&&scroll+i<int(entries.size());i++){
+            auto& stop=entries[scroll+i];
+            Rectangle line{1118,238+i*36.f,354,33};
+            if(ui.over(line))roundBox(line,{56,73,71,255},5);
+            ui.text(std::to_string(scroll+i+1),line.x+3,line.y+6,14,lime,true);
+            ui.text(stop.name,line.x+29,line.y+4,16,white);
+            if(ui.hit&&ui.over(line))mapView.focus(stop.road);
+            DrawLine(int(line.x),int(line.y+line.height),int(line.x+line.width),int(line.y+line.height),outline);
+        }
+        if(ui.button({1120,717,81,33},"Выше"))scroll=std::max(0,scroll-3);
+        if(ui.button({1208,717,79,33},"Ниже"))scroll=std::min(std::max(0,int(entries.size())-13),scroll+3);
+        ui.text(std::to_string(scroll+1)+"–"+std::to_string(std::min(scroll+13,int(entries.size())))+" из "+std::to_string(entries.size()),1361,722,14,muted);
+    }
+    void cockpit() const {
+        DrawTriangle({0,0},{0,900},{92,900},{27,34,39,255});
+        DrawTriangle({1600,0},{1504,900},{1600,900},{27,34,39,255});
+        DrawRectangle(0,0,1600,28,{29,36,41,255});
+        DrawRectangleGradientV(0,722,1600,178,{39,47,51,255},{16,23,27,255});
+        DrawRectangle(0,715,1600,10,{71,82,84,255});
+        for(int i=0;i<4;i++)DrawCircleLines(482,831,84+i*3,{52,63,67,255});
+        DrawCircleV({482,831},37,{49,57,59,255});
+        DrawLineEx({404,814},{560,814},12,{48,57,60,255});
+        DrawLineEx({482,837},{482,901},11,{48,57,60,255});
+    }
+    void hud() {
+        if(world.cockpit())cockpit();
+        if(ui.button({22,19,135,45},"Ⅱ   Пауза")&&screen==Screen::Trip)screen=Screen::Pause;
+        if(ui.button({1412,19,165,45},"Камера   C")&&screen==Screen::Trip)world.changeCamera();
+        panel({535,18,530,51},alpha(back,238),{75,93,97,255},9);
+        roundBox({547,24,55,39},lime,7);
+        ui.center(trip->route.number,575,28,23,ink,true);
+        ui.text(trip->route.start+" – "+trip->route.end,615,31,21,white,true);
+        panel({22,85,368,115},alpha(back,235),{74,93,99,255},10);
+        ui.text("ОСТАНОВКА "+std::to_string(trip->index+1)+" / "+std::to_string(trip->route.stops.size()),38,97,14,lime,true);
+        ui.text(trip->stop().name,38,120,21,white,true);
+        const std::string next=trip->missed?"Остановка позади · R для возврата":trip->atStop()?"У посадочной площадки":meters(trip->remaining());
+        ui.text(next,38,151,16,muted);
+        ui.text(trip->route.street(trip->progress),38,176,14,muted);
+        panel({22,723,317,124},alpha(back,241),{76,91,93,255},10);
+        ui.center(std::to_string(int(trip->speed*3.6f+.5f)),80,734,51,lime,true);
+        ui.center("КМ/Ч",80,798,14,muted,true);
+        DrawLine(137,743,137,825,outline);
+        ui.text("В салоне  "+std::to_string(trip->passengers)+" / "+std::to_string(trip->bus.capacity),151,747,17,white,true);
+        ui.text(trip->doors?"Двери открыты":"Двери закрыты",151,774,15,muted);
+        ui.text("Перевезено  "+std::to_string(trip->transported),151,800,15,muted);
+
+        panel({1307,676,270,171},alpha(back,243),{81,99,103,255},9);
+        DrawTexturePro(minimap.texture,{0,0,236,-161},{1314,683,256,156},{0,0},0,WHITE);
+        panel({1325,693,106,23},alpha(back,231),outline,5);
+        DrawCircle(1336,704,3,lime);ui.text("НАВИГАЦИЯ",1345,696,11,white,true);
+        std::string message;
+        if(toastTime>0)message=toast;
+        else if(trip->exchanging&&trip->remainingOff)message="Высадка  ·  Пассажиров к выходу "+std::to_string(trip->remainingOff);
+        else if(trip->exchanging)message="Посадка  ·  В очереди "+std::to_string(trip->remainingOn);
+        else if(trip->ready)message="Посадка и высадка завершены";
+        else if(trip->parked)message="Откройте двери для посадки на конечной";
+        else if(trip->missed)message="Остановка позади. Нажмите R, чтобы вернуться";
+        if(!message.empty()) {
+            float width=ui.width(message,17,true)+34;
+            panel({800-width/2,730,width,41},alpha(back,237),outline,7);
+            ui.center(message,800,739,17,white,true);
+        }
+        const Rectangle doors{655,788,290,54};
+        if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
+            auto message=trip->toggleDoors();if(!message.empty())say(std::move(message));else toastTime=0;
+        }
+        panel({490,860,620,30},alpha(back,234),outline,6);
+        ui.center(std::string("W  газ     S  тормоз     A / D  руль     H  помощь ")+(trip->assist?"вкл.":"выкл.")+"     F1  управление",800,865,15,white);
+    }
+    void dialog(){
+        DrawRectangle(0,0,1600,900,alpha(back,199));
+        if(screen==Screen::Help){
+            panel({477,169,646,562},surface,{88,107,111,255},14);
+            ui.text("Управление",507,195,36,white,true);
+            const std::array<std::pair<std::string,std::string>,10> cmds{{
+                {"Газ","W / Вверх"},{"Тормоз","S / Вниз / Пробел"},{"Руль","A / D / Стрелки"},{"Двери","E"},{"Камера","C"},
+                {"Помощь в поворотах","H"},{"Возврат к остановке","R"},{"Звук","M"},{"Полноэкранный режим","F11"},{"Пауза","Esc"},
+            }};
+            for(std::size_t i=0;i<cmds.size();i++){
+                float y=254+i*34.f;
+                DrawLine(506,int(y+28),1094,int(y+28),outline);
+                ui.text(cmds[i].first,507,y,18);
+                ui.text(cmds[i].second,1092-ui.width(cmds[i].second,16,true),y+1,16,lime,true);
+            }
+            ui.text("Остановитесь у отметки, откройте двери и дождитесь посадки.",507,607,17,muted);
+            if(ui.button({507,652,586,48},"Закрыть",true))screen=prior;
+            return;
+        }
+        bool done=screen==Screen::Finish;
+        panel({491,263,618,375},surface,{89,105,109,255},14);
+        ui.text(done?"Рейс завершён":"Рейс на паузе",524,292,40,white,true);
+        ui.text(trip->route.start+" – "+trip->route.end,526,345,20,muted);
+        if(done){
+            ui.text("Перевезено пассажиров  "+std::to_string(trip->transported),526,383,21,lime,true);
+            ui.text(stops(int(trip->route.stops.size()))+"  ·  "+std::to_string(std::max(1,int(trip->elapsed/60)))+" мин.",526,414,17,muted);
+        } else {
+            if(ui.button({525,392,551,51},"Продолжить рейс",true))screen=Screen::Trip;
+            if(ui.button({525,455,551,51},viewDistance>1100?"Дальность карты  ·  Высокая":"Дальность карты  ·  Стандартная"))
+                viewDistance=viewDistance>1100?1080:1530;
+        }
+        if(ui.button({525,550,551,51},"В диспетчерскую",done))returnMenu();
+    }
+    void draw(float dt){
+        BeginDrawing();ClearBackground(back);
+        if(trip){sky();world.draw(*trip,screen==Screen::Trip?dt:0,viewDistance,ui.bold);}
+        ui.begin();
+        if(!trip)dispatch();else hud();
+        if(screen==Screen::Pause||screen==Screen::Finish||screen==Screen::Help)dialog();
+        ui.end();EndDrawing();
+    }
+};
+}
+
+int main() {
+    SetTraceLogLevel(LOG_WARNING);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|FLAG_MSAA_4X_HINT|FLAG_WINDOW_HIGHDPI);
+    InitWindow(1360,765,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
+    SetWindowMinSize(960,540);
+    SetExitKey(KEY_NULL);
+    SetTargetFPS(60);
+    auto assets=utfPath(GetApplicationDirectory())/"assets";
+    if(!std::filesystem::is_regular_file(assets/"novokuznetsk.nkz"))assets=std::filesystem::current_path()/"assets";
+    try{
+        const Assets resources(assets);
+        const auto iconBytes=resources.read("nkz.png");
+        auto icon=LoadImageFromMemory(".png",iconBytes.data(),int(iconBytes.size()));
+        if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
+        const Map map(resources.read("novokuznetsk.nkz"));
+        Game game(map,resources);
+        while(!WindowShouldClose()){
+            float dt=std::min(.15f,GetFrameTime());
+            game.update(dt);game.draw(dt);
+        }
+    } catch(const std::exception& e) {
+        TraceLog(LOG_ERROR,"%s",e.what());
+        while(!WindowShouldClose()&&!IsKeyPressed(KEY_ESCAPE)){
+            BeginDrawing();ClearBackground(back);
+            DrawText("Could not load Novokuznetsk Transit.",44,44,24,WHITE);
+            DrawText(e.what(),44,88,19,{186,196,200,255});
+            DrawText("Open the original Windows build with embedded game assets.",44,130,17,{186,196,200,255});
+            EndDrawing();
+        }
+        CloseWindow();return 1;
+    }
+    CloseWindow();return 0;
+}

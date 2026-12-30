@@ -1,0 +1,18 @@
+NKZ Transit map and visual assets
+
+Roads, buildings, land use, water and mapped street furniture
+© OpenStreetMap contributors
+Open Database License 1.0, https://www.openstreetmap.org/copyright
+
+Stops and their sequence from the published WikiRoutes directions
+https://wikiroutes.info/novokuznetsk?routes=15518
+https://wikiroutes.info/novokuznetsk?routes=15520
+https://wikiroutes.info/novokuznetsk?routes=15537
+The game uses OSRM-reconstructed geometry between published stops.
+
+Elevation tiles from the publicly available Mapzen Terrain Tiles dataset.
+https://registry.opendata.aws/terrain-tiles/
+The land elevation in the simulated area is derived primarily from SRTM.
+SRTM courtesy of NASA, NGA and USGS.
+
+Building textures, sky and vehicle menu illustrations are generated game assets.

@@ -1,0 +1,17 @@
+#pragma once
+#include "game.hpp"
+#include "assets.hpp"
+#include <memory>
+
+class World {
+    struct Data;
+    std::unique_ptr<Data> data;
+public:
+    World(const Map& map,const Assets& assets);
+    ~World();
+    World(const World&)=delete;
+    bool cockpit() const;
+    void changeCamera();
+    void resetCamera();
+    void draw(const Trip& trip,float dt,float viewDistance,Font signFont);
+};
