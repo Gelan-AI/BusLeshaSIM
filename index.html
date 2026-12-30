@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131a">
+  <title>НКЗ Транзит — автобусный симулятор Новокузнецка</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d4f65f'/%3E%3Cpath d='M18 45V23q0-7 7-7h14q7 0 7 7v22H18zm0-13h28M22 45v5m20-5v5M25 39h2m10 0h2' fill='none' stroke='%2312170e' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="НКЗ Транзит, диспетчерская">
+      <span class="brand-icon" data-icon="bus"></span>
+      <span>НКЗ<span class="brand-accent">.</span>ТРАНЗИТ<small>АВТОБУСНЫЙ СИМУЛЯТОР</small></span>
+    </a>
+    <div class="top-location"><span data-icon="pin"></span> Новокузнецк <i></i> Кемеровская область</div>
+    <button class="help-button" id="help"><span data-icon="keyboard"></span><span>Управление</span></button>
+  </header>
+  <main class="dispatch" id="dispatch">
+    <section class="setup" aria-label="Настройка рейса">
+      <div class="intro">
+        <p class="eyebrow"><span class="live-dot"></span> ДИСПЕТЧЕРСКАЯ</p>
+        <h1>На линию</h1>
+        <p class="intro-copy">Выберите маршрут и автобус,<br class="desktop"> чтобы выйти в рейс по Новокузнецку.</p>
+      </div>
+      <section class="route-section">
+        <div class="section-title"><h2><span data-icon="route"></span> Маршрут</h2><span id="route-count">3 маршрута</span></div>
+        <div id="route-list" class="route-list" aria-label="Маршруты"></div>
+      </section>
+      <section class="fleet-section">
+        <div class="section-title"><h2><span data-icon="bus"></span> Автобус</h2><div class="arrows"><button id="bus-prev" aria-label="Предыдущий автобус" data-icon="left"></button><button id="bus-next" aria-label="Следующий автобус" data-icon="right"></button></div></div>
+        <div class="bus-card">
+          <div class="bus-scene"></div>
+          <img id="bus-photo" alt="">
+          <div class="bus-copy"><p id="bus-type"></p><strong id="bus-name"></strong><small id="bus-capacity"></small></div>
+          <div id="bus-dots" class="bus-dots" aria-label="Выбор автобуса"></div>
+        </div>
+      </section>
+      <button class="primary-button" id="start" disabled><span data-icon="play"></span> Начать рейс <span class="start-arrow" data-icon="right"></span></button>
+      <p class="load-status" id="load-status" role="status"></p>
+    </section>
+    <section class="map-panel" aria-label="Карта Новокузнецка">
+      <div class="map-top"><div><p class="eyebrow">НОВОКУЗНЕЦК · КУЗБАСС</p><h2>Карта маршрута</h2></div><button id="stops-button" class="map-button"><span data-icon="list"></span> Остановки</button></div>
+      <div class="map-area" id="map-area">
+        <canvas id="city-map" aria-label="Дорожная карта выбранного маршрута"></canvas>
+        <div class="map-coordinates"><span class="live-dot"></span> 53.76° С · 87.12° В</div>
+        <div class="map-controls">
+          <span class="compass" aria-label="Север"><small>С</small><span data-icon="compass"></span></span>
+          <div class="map-zoom"><button id="zoom-in" data-icon="plus" aria-label="Приблизить"></button><button id="zoom-out" data-icon="minus" aria-label="Отдалить"></button></div>
+          <button id="map-reset" class="center-button" data-icon="target" aria-label="Показать весь маршрут"></button>
+        </div>
+        <div id="map-scale" class="map-scale"></div>
+        <div class="map-source"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
+        <div class="stop-overlay" id="stop-overlay" hidden>
+          <div class="stop-heading"><strong>Остановки маршрута</strong><button class="icon-button" id="close-stops" data-icon="close" aria-label="Закрыть список"></button></div>
+          <ol id="stop-list"></ol>
+        </div>
+      </div>
+      <div class="map-bottom">
+        <div class="legend"><span><i class="legend-line"></i> Маршрут</span><span><i class="legend-stop"></i> Остановка</span><span><i class="legend-terminal"></i> Конечная</span></div>
+        <div class="route-metrics"><span><i data-icon="distance"></i><b id="route-distance">—</b></span><span><i data-icon="pin"></i><b id="route-stops">—</b></span></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer" id="footer"><span><span data-icon="pin"></span> НОВОКУЗНЕЦК, РОССИЯ</span><span>Данные маршрутов <a href="https://wikiroutes.info/novokuznetsk/catalog" target="_blank" rel="noopener">WikiRoutes</a><i></i> Дороги <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span></footer>
+
+  <main id="drive" class="drive" hidden>
+    <div id="world" class="world"></div>
+    <header class="drive-header">
+      <button class="hud-button" id="pause"><span data-icon="pause"></span> Пауза</button>
+      <div class="drive-line"><span id="drive-number" class="route-number"></span><span><small>РЕЙС</small><b id="drive-terminal"></b></span></div>
+      <button class="hud-button" id="camera"><span data-icon="camera"></span> Камера <kbd>C</kbd></button>
+    </header>
+    <div class="next-stop"><span data-icon="pin"></span><div><small id="stop-index"></small><strong id="next-stop-name"></strong><span id="stop-distance"></span></div></div>
+    <div class="drive-toast" id="drive-toast" role="status"></div>
+    <div class="drive-bottom">
+      <div class="instruments">
+        <div class="speed"><b id="speed">0</b><span>КМ/Ч</span></div>
+        <div class="instrument-details"><span><i data-icon="users"></i> <b id="passengers">0</b> в салоне</span><span><i data-icon="door"></i> <b id="door-state">Двери закрыты</b></span><span><i data-icon="route"></i> <b id="drive-progress">0 / 0</b> остановок</span></div>
+      </div>
+      <button class="door-button" id="doors"><span data-icon="door"></span><b id="door-action">Открыть двери</b><kbd>E</kbd></button>
+      <div class="minimap-wrap"><canvas id="minimap" aria-label="Мини-карта маршрута"></canvas><div class="minimap-title"><span class="live-dot"></span> НАВИГАЦИЯ</div></div>
+    </div>
+    <div class="drive-keys"><span><kbd>W</kbd> газ</span><span><kbd>S</kbd> тормоз</span><span><kbd>A</kbd><kbd>D</kbd> руль</span><button id="assist" class="assist-button" aria-pressed="true"><kbd>H</kbd> Помощь в поворотах <b>ВКЛ</b></button></div>
+  </main>
+
+  <dialog id="help-dialog">
+    <form method="dialog" class="dialog-close"><button class="icon-button" data-icon="close" aria-label="Закрыть"></button></form>
+    <p class="eyebrow"><span data-icon="keyboard"></span> ПАМЯТКА ВОДИТЕЛЯ</p>
+    <h2>Управление</h2>
+    <dl class="key-list">
+      <div><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd></div>
+      <div><dt>Тормоз</dt><dd><kbd>S</kbd> <kbd>↓</kbd> <kbd>Пробел</kbd></dd></div>
+      <div><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd></div>
+      <div><dt>Открыть или закрыть двери</dt><dd><kbd>E</kbd></dd></div>
+      <div><dt>Смена камеры</dt><dd><kbd>C</kbd></dd></div>
+      <div><dt>Помощь в поворотах</dt><dd><kbd>H</kbd></dd></div>
+      <div><dt>Вернуться к текущей остановке</dt><dd><kbd>R</kbd></dd></div>
+      <div><dt>Включить или выключить звук</dt><dd><kbd>M</kbd></dd></div>
+      <div><dt>Пауза</dt><dd><kbd>Esc</kbd></dd></div>
+    </dl>
+    <p class="dialog-note">На каждой остановке затормозите, откройте двери и дождитесь окончания высадки и посадки. Закройте двери перед отправлением.</p>
+  </dialog>
+  <dialog id="trip-dialog">
+    <p class="eyebrow"><span class="live-dot"></span> НКЗ.ТРАНЗИТ</p>
+    <h2 id="trip-title">Рейс на паузе</h2>
+    <p id="trip-message" class="dialog-note"></p>
+    <div class="trip-actions"><button class="primary-button" id="resume">Продолжить рейс <span data-icon="right"></span></button><button class="help-button" id="trip-help"><span data-icon="keyboard"></span> Управление</button><button class="help-button" id="exit-trip"><span data-icon="left"></span> В диспетчерскую</button></div>
+  </dialog>
+</body>
+</html>
