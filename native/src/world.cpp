@@ -382,7 +382,10 @@ struct World::Data {
                 const auto a=previous+direction*b,c=previous+direction*std::min(distance,b+16);
                 if(!Bounds{std::min(a.x,c.x)-14,std::min(a.z,c.z)-14,std::max(a.x,c.x)+14,std::max(a.z,c.z)+14}.touches(extent))continue;
                 float floor=.085f+kind*.004f+(f.detail?.045f:0);
-                if(kind!=0&&kind!=6)roadStrip(batch[Concrete],a,c,width+1.6f,width+1.6f,0,{172,173,163,255},floor-.021f,f,4);
+                if(kind!=0&&kind!=6) {
+                    for(float side:{-1.f,1.f})
+                        roadStrip(batch[Concrete],a,c,.78f,.78f,(width+.77f)*side,{172,173,163,255},floor-.017f,f,4);
+                }
                 const auto surfaceKind=kind==6?Gravel:kind==0?Concrete:Asphalt;
                 Color pavement=kind==0?Color{161,155,145,255}:kind==6?Color{161,154,147,255}:Color{102,105,109,255};
                 roadStrip(batch[surfaceKind],a,c,width,width,0,pavement,floor,f,9);
@@ -414,7 +417,7 @@ struct World::Data {
         float area=(f.bounds.right-f.bounds.left)*(f.bounds.bottom-f.bounds.top);
         if(area<14)return;
         int label=f.kind;
-        if(!label)label=area<132?1:area>2300?4:int(random(hash+1)*3);
+        if(!label)label=area<132?1:int(random(hash+1)*4);
         float levels=area<126?1+int(random(hash+4)*2):2+int(random(hash+6)*8);
         float base=height(center)-.15f,h=f.height>1?f.height:levels*3.0f+.7f;
         if(label==4&&f.height<=1)h=area<110?3.5f:6.5f+random(hash+9)*6.f;
@@ -459,8 +462,8 @@ struct World::Data {
         Color green=shift({156,177,128,255},.91f+random(hash+6)*.22f);
         box(batch[Brick],v3(p,y+h*.31f),{w*.12f,h*.62f,w*.12f},wood);
         ellipsoid(batch[Leaves],v3(p,y+h*.75f),{w,h*.3f,w*.87f},green,9,5);
-        for(int k=0;k<3;k++){
-            const float a=2*pi*k/3+random(hash+8);
+        for(int k=0;k<2;k++){
+            const float a=pi*k+random(hash+8);
             Point part=p+Point{std::cos(a),std::sin(a)}*(w*.55f);
             ellipsoid(batch[Leaves],v3(part,y+h*(.62f+random(hash+k+52)*.2f)),{w*.75f,h*.19f,w*.66f},shift(green,.92f+k*.035f),8,4);
         }
@@ -487,7 +490,7 @@ struct World::Data {
             }
             int plants=0;
             auto hash=seed(midpoint(b));
-            for(int i=0;i<125&&plants<32;i++) {
+            for(int i=0;i<125&&plants<24;i++) {
                 const Point p{b.left+random(hash+i*7)*tileSize,b.top+random(hash+i*7+1)*tileSize};
                 bool green=false;
                 for(auto* f:c.land)if(f->kind==1&&f->bounds.contains(p)&&inside(p,f->points)){green=true;break;}
@@ -522,7 +525,7 @@ struct World::Data {
             int nx=x+dx,nz=z+dz;
             Point v{(nx+.5f)*tileSize-point.x,(nz+.5f)*tileSize-point.z};
             float d=length(v);
-            if(d>range+tileSize*.43f||chunks.contains(tileKey(nx,nz)))continue;
+            if(d>range+tileSize*.43f||dot(v,forward)<-tileSize*1.35f||chunks.contains(tileKey(nx,nz)))continue;
             requests.push_back({nx,nz,d-dot(v,forward)*.36f});
         }
         std::sort(requests.begin(),requests.end(),[](auto a,auto b){return a.priority<b.priority;});

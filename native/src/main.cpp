@@ -312,36 +312,39 @@ public:
     void switchBus(int amount){model=(model+3+amount)%3;}
     void returnMenu(){trip.reset();screen=Screen::Dispatch;mapView.fit(selected);}
     void controls() {
-        if(IsKeyPressed(KEY_F11))ToggleBorderlessWindowed();
-        if(IsKeyPressed(KEY_F1)) {
+        std::array<bool,512> keys{};
+        while(const int key=GetKeyPressed())if(key>0&&key<int(keys.size()))keys[key]=true;
+        const auto pressed=[&](int key){return keys[key];};
+        if(pressed(KEY_F11))ToggleBorderlessWindowed();
+        if(pressed(KEY_F1)) {
             if(screen==Screen::Help)screen=prior;
             else {prior=screen;screen=Screen::Help;}
             return;
         }
-        if(screen==Screen::Help){if(IsKeyPressed(KEY_ESCAPE))screen=prior;return;}
+        if(screen==Screen::Help){if(pressed(KEY_ESCAPE))screen=prior;return;}
         if(screen==Screen::Dispatch) {
-            for(int i=0;i<3;i++)if(IsKeyPressed(KEY_ONE+i))select(i);
-            if(IsKeyPressed(KEY_UP))select(selected-1);
-            if(IsKeyPressed(KEY_DOWN))select(selected+1);
-            if(IsKeyPressed(KEY_LEFT)||IsKeyPressed(KEY_Q))switchBus(-1);
-            if(IsKeyPressed(KEY_RIGHT)||IsKeyPressed(KEY_E))switchBus(1);
-            if(IsKeyPressed(KEY_ENTER))go();
+            for(int i=0;i<3;i++)if(pressed(KEY_ONE+i))select(i);
+            if(pressed(KEY_UP))select(selected-1);
+            if(pressed(KEY_DOWN))select(selected+1);
+            if(pressed(KEY_LEFT)||pressed(KEY_Q))switchBus(-1);
+            if(pressed(KEY_RIGHT)||pressed(KEY_E))switchBus(1);
+            if(pressed(KEY_ENTER))go();
             return;
         }
         if(screen==Screen::Pause||screen==Screen::Finish){
-            if(IsKeyPressed(KEY_ESCAPE)||IsKeyPressed(KEY_ENTER)) {
+            if(pressed(KEY_ESCAPE)||pressed(KEY_ENTER)) {
                 if(screen==Screen::Pause)screen=Screen::Trip;
                 else returnMenu();
             }
             return;
         }
         if(!trip)return;
-        if(IsKeyPressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
-        if(IsKeyPressed(KEY_E)){auto status=trip->toggleDoors();if(!status.empty())say(std::move(status));else toastTime=0;}
-        if(IsKeyPressed(KEY_C))world.changeCamera();
-        if(IsKeyPressed(KEY_H)){assist=!assist;trip->assist=assist;say(assist?"Помощь в поворотах включена":"Ручное управление рулём");}
-        if(IsKeyPressed(KEY_R)&&trip->recover())say("Автобус возвращён к текущей остановке");
-        if(IsKeyPressed(KEY_M)){motor.muted=!motor.muted;say(motor.muted?"Звук выключен":"Звук включён");}
+        if(pressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
+        if(pressed(KEY_E)){auto status=trip->toggleDoors();if(!status.empty())say(std::move(status));else toastTime=0;}
+        if(pressed(KEY_C))world.changeCamera();
+        if(pressed(KEY_H)){assist=!assist;trip->assist=assist;say(assist?"Помощь в поворотах включена":"Ручное управление рулём");}
+        if(pressed(KEY_R)&&trip->recover())say("Автобус возвращён к текущей остановке");
+        if(pressed(KEY_M)){motor.muted=!motor.muted;say(motor.muted?"Звук выключен":"Звук включён");}
     }
     void update(float dt) {
         ui.capture();controls();
