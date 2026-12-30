@@ -191,10 +191,10 @@ void Trip::update(float dt,Inputs input) {
         if(progress>=route.distances.back())speed=0;
         const float target=route.heading(progress);
         yaw+=angleDiff(yaw,target)*(1-std::exp(-dt*(2.5f+speed*.4f)));
-        lane=std::clamp(lane+input.steer*dt*1.65f,-2.35f,2.35f)*std::exp(-dt*.43f);
+        lane=std::clamp(lane-input.steer*dt*1.65f,-2.35f,2.35f)*std::exp(-dt*.43f);
         position=route.point(progress)+rightOf({std::sin(target),std::cos(target)})*(1.8f+lane);
     } else {
-        yaw-=input.steer*std::min(.89f,.13f*speed)*dt;
+        yaw+=input.steer*std::min(.89f,.13f*speed)*dt;
         position=position+Point{std::sin(yaw),std::cos(yaw)}*(speed*dt);
         progress=route.nearest(position,progress,40);
         const Point center=route.point(progress);

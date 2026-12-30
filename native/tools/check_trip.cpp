@@ -9,6 +9,17 @@ int main(int argc,char** argv) {
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
     assert(map.routes.size()==3);
+    {
+        Trip manual(map.routes.front(),buses[0],false);
+        manual.parked=false;
+        manual.speed=7;
+        const auto initial=manual.yaw;
+        manual.update(.15f,{true,false,1});
+        assert(angleDiff(initial,manual.yaw)>0);
+        manual.assist=true;
+        manual.update(.15f,{true,false,1});
+        assert(manual.lane<0);
+    }
     std::size_t served=0;
     for(const auto& route:map.routes)for(const auto& bus:buses) {
         Trip trip(route,bus,true);
