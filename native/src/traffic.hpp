@@ -5,14 +5,18 @@
 #include <span>
 #include <unordered_map>
 
-enum class VehicleKind { Hatchback, Sedan, Crossover, Van, Truck, CityBus, Motorcycle, Patrol };
+enum class VehicleKind { Hatchback, Sedan, Crossover, Van, Truck, CityBus, Motorcycle, Patrol,
+                         Wagon, Coupe, Pickup, Minibus, Taxi, Ambulance, Flatbed, Count };
 struct VehicleSpec { float length, width, height, mass, speed; };
 const VehicleSpec& vehicleSpec(VehicleKind kind);
 struct Vehicle {
     VehicleKind kind{};
     Color paint{};
-    Point position{}, slide{};
+    Point position{}, slide{}, momentum{};
     float yaw{}, speed{}, progress{}, wanted{}, spin{}, damage{}, spinVelocity{};
+    float roll{}, rollSpeed{}, detachedTime{}, hornTime{}, hornCooldown{}, waitBehind{};
+    std::array<float,4> dents{};
+    bool detached{};
     int direction{1};
     const Feature* road{};
     float roadStart{}, roadLength{};
@@ -20,8 +24,11 @@ struct Vehicle {
     bool patrol() const { return kind==VehicleKind::Patrol; }
 };
 struct Body { Point position; float yaw, halfWidth, halfLength; };
-struct Contact { Point normal; float overlap{}; };
+struct Contact { Point normal; float overlap{}; Point point{}; };
 Contact overlap(Body a,Body b);
+void vehicleImpact(Vehicle& car,Point impulse,Point point);
+void updateWreck(Vehicle& car,float dt);
+void updateHorn(Vehicle& car,bool blocked,float dt);
 struct Crash {
     unsigned id{};
     float force{};
@@ -37,6 +44,7 @@ public:
     Police police() const {return policeState;}
     float eta() const {return responseTime;}
     float siren(Point ear) const;
+    std::array<float,3> horns(Point ear) const;
     const Crash& latestCrash()const{return recent;}
 private:
     const Map& map_;
@@ -60,5 +68,6 @@ private:
     void move(Vehicle& car,const Trip& trip,float dt);
     void patrol(const Trip& trip,float dt);
     void obstacles(Trip& trip);
+    void wreckContacts();
     bool resolve(Trip& trip, Body other, Vehicle* vehicle);
 };

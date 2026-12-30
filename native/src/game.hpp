@@ -84,6 +84,7 @@ public:
     Point position{};
     float yaw{}, trailerYaw{}, speed{}, steering{}, progress{}, elapsed{}, doorAnimation{};
     float damage{},shake{},collisionYaw{},routeOffset{};
+    std::array<float,4> dents{},tailDents{};
     Point slideVelocity{};
     int index{}, passengers{}, transported{}, boarded{};
     bool doors{}, ready{}, parked{true}, finished{}, reverse{}, missed{};

@@ -29,16 +29,26 @@ in vec4 vertexColor;
 uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 matNormal;
+uniform vec4 crush;
+uniform vec2 carExtents;
 out vec3 worldPos;
 out vec3 normal;
 out vec2 uv;
 out vec4 color;
 void main(){
-    worldPos=(matModel*vec4(vertexPosition,1.0)).xyz;
+    vec3 displaced=vertexPosition;
+    if(carExtents.x>0.){
+        vec2 side=vertexPosition.xz/carExtents;
+        float crease=.63+.28*sin(vertexPosition.y*13.+vertexPosition.z*4.);
+        displaced.x+=crease*(pow(max(0.,-side.x),3.)*crush.x-pow(max(0.,side.x),3.)*crush.y)*.37;
+        displaced.z+=crease*(pow(max(0.,-side.y),4.)*crush.w-pow(max(0.,side.y),4.)*crush.z)*.65;
+        displaced.y-=crease*max(crush.z,crush.w)*pow(abs(side.y),3.)*.16;
+    }
+    worldPos=(matModel*vec4(displaced,1.0)).xyz;
     normal=normalize((matNormal*vec4(vertexNormal,0.0)).xyz);
     uv=vertexTexCoord;
     color=vertexColor;
-    gl_Position=mvp*vec4(vertexPosition,1.0);
+    gl_Position=mvp*vec4(displaced,1.0);
 })";
 const char* const fragmentShader=R"(#version 330
 in vec3 worldPos;
@@ -268,7 +278,8 @@ std::array<Mesh,CarParts> makeCar(VehicleKind kind) {
     const auto& spec=vehicleSpec(kind);
     const auto len=spec.length,w=spec.width*.5f,h=spec.height;
     const auto n=len*.5f;
-    const bool tall=kind==VehicleKind::Van||kind==VehicleKind::CityBus||kind==VehicleKind::Truck;
+    const bool cargo=kind==VehicleKind::Truck||kind==VehicleKind::Flatbed;
+    const bool tall=kind==VehicleKind::Van||kind==VehicleKind::CityBus||cargo||kind==VehicleKind::Minibus||kind==VehicleKind::Ambulance;
     const Color black{44,47,50,255},steel{129,140,146,255},tint{178,198,219,255};
     if(kind==VehicleKind::Motorcycle) {
         bodySweep(paint,{{-.62f,.22f,.51f,.69f,.04f},{.02f,.37f,.55f,.91f,.08f},{.63f,.22f,.51f,.81f,.04f}},WHITE);
@@ -284,16 +295,17 @@ std::array<Mesh,CarParts> makeCar(VehicleKind kind) {
         const float belt=tall?(kind==VehicleKind::CityBus?1.47f:1.55f):h*.60f;
         bodySweep(paint,{{-n,.90f*w,.40f,belt*.92f,.063f},{-n+.28f,w,.31f,belt,.105f},
                          {n-.32f,w,.31f,belt*.95f,.115f},{n,w*.86f,.40f,belt*.85f,.075f}},WHITE);
-        const float rear=tall?-n+.09f:kind==VehicleKind::Hatchback?-n+.34f:-n+.7f;
+        const float rear=tall?-n+.09f:(kind==VehicleKind::Hatchback||kind==VehicleKind::Wagon)?-n+.22f:kind==VehicleKind::Pickup?-n*.19f:-n+.7f;
         const float front=tall?n-.10f:n*.53f;
         const float roofRear=tall?rear+.18f:rear+.61f;
         const float roofFront=tall?front-.27f:front-.52f;
         const float width=w*(tall?.91f:.81f);
-        if(kind==VehicleKind::Truck) {
-            box(paint,{0,1.99f,-1.23f},{w*1.98f,2.52f,len*.60f},WHITE);
+        if(cargo) {
+            box(paint,{0,kind==VehicleKind::Flatbed?1.39f:1.99f,-1.23f},
+                {w*1.98f,kind==VehicleKind::Flatbed?.42f:2.52f,len*.60f},WHITE);
             bodySweep(glass,{{n-2.36f,width,1.36f,2.56f,.079f},{n-.22f,width,1.36f,2.56f,.08f}},tint);
             box(paint,{0,2.65f,n-1.30f},{w*1.89f,.15f,2.24f},WHITE);
-            for(float side:{-1.f,1.f})for(int i=0;i<8;i++)
+            if(kind!=VehicleKind::Flatbed)for(float side:{-1.f,1.f})for(int i=0;i<8;i++)
                 box(dark,{side*(w*.993f),1.99f,-3.45f+i*.54f},{.021f,2.24f,.032f},{124,130,134,255});
         } else {
             bodySweep(glass,{{rear,width*.97f,belt-.02f,belt+.10f,.039f},
@@ -329,6 +341,19 @@ std::array<Mesh,CarParts> makeCar(VehicleKind kind) {
         }
         box(dark,{0,.52f,n+.013f},{w*1.02f,.144f,.058f},black);
         box(light,{0,.45f,-n-.056f},{.31f,.083f,.043f},{228,228,208,255});
+        if(kind==VehicleKind::Pickup) {
+            for(float side:{-1.f,1.f})box(paint,{side*w*.91f,belt+.12f,-n*.68f},{.10f,.26f,n*.61f},WHITE);
+            box(paint,{0,belt+.13f,-n+.09f},{w*1.89f,.25f,.10f},WHITE);
+        }
+        if(kind==VehicleKind::Taxi)box(light,{0,h+.054f,.04f},{.39f,.102f,.19f},{252,219,102,255});
+        if(kind==VehicleKind::Ambulance) {
+            for(float side:{-1.f,1.f}) {
+                box(light,{side*w,belt+.23f,-.5f},{.045f,.17f,len*.66f},{186,44,40,255});
+                box(light,{side*(w+.025f),belt+.54f,-.72f},{.033f,.46f,.13f},{215,53,44,255});
+                box(light,{side*(w+.025f),belt+.54f,-.72f},{.034f,.13f,.46f},{215,53,44,255});
+            }
+            box(light,{0,h+.08f,n*.67f},{.7f,.13f,.22f},{76,131,206,255});
+        }
         if(kind==VehicleKind::Patrol)box(dark,{0,h+.046f,.06f},{.89f,.086f,.21f},{55,61,67,255});
     }
     std::array<Mesh,CarParts> result{};
@@ -468,7 +493,7 @@ struct World::Data {
     RenderTexture2D shadow{};
     Matrix lightProjection{};
     Point previousShadow{1e6f,1e6f};
-    int shadowsUniform{},lightUniform{},finishUniform{},groundUniform{},currentFinish=-1;
+    int dentUniform{},extentUniform{},shadowsUniform{},lightUniform{},finishUniform{},groundUniform{},currentFinish=-1;
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
     int cameraUniform{},waterUniform{},timeUniform{};
@@ -477,7 +502,7 @@ struct World::Data {
     Mesh cube{},roundCube{},wheel{},personHead{},signBoard{},shadowPlane{};
     std::array<BusSkirts,buses.size()> skirts{};
     Texture2D contactShadow{};
-    std::array<std::array<Mesh,CarParts>,8> carShapes{};
+    std::array<std::array<Mesh,CarParts>,std::size_t(VehicleKind::Count)> carShapes{};
     Texture2D stopTexture{};
     std::string paintedStop;
     Camera3D camera{};
@@ -495,6 +520,8 @@ struct World::Data {
         waterUniform=GetShaderLocation(shader,"water");
         timeUniform=GetShaderLocation(shader,"tick");
         shadowsUniform=GetShaderLocation(shader,"shadows");
+        dentUniform=GetShaderLocation(shader,"crush");
+        extentUniform=GetShaderLocation(shader,"carExtents");
         lightUniform=GetShaderLocation(shader,"sunViewProjection");
         finishUniform=GetShaderLocation(shader,"finish");
         shader.locs[SHADER_LOC_MATRIX_MODEL]=GetShaderLocation(shader,"matModel");
@@ -929,18 +956,27 @@ struct World::Data {
         const float y=drivingY(traffic.position);
         groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
         const auto& parts=carShapes[std::size_t(traffic.kind)];
-        const auto origin=v3(traffic.position,y);
-        const auto roll=MatrixRotateZ(std::clamp(traffic.spinVelocity*.030f,-.14f,.14f));
+        const float tip=traffic.roll;
+        const float halfHeight=spec.height*.49f;
+        const float floorOffset=std::max(0.f,std::abs(std::cos(tip))*halfHeight+
+            std::abs(std::sin(tip))*spec.width*.5f-halfHeight*std::cos(tip));
+        const auto origin=v3(traffic.position,y+floorOffset);
+        const auto roll=MatrixRotateZ(tip);
+        const Vector2 extents{spec.width*.5f,spec.length*.5f};
+        SetShaderValue(shader,extentUniform,&extents,SHADER_UNIFORM_VEC2);
+        SetShaderValue(shader,dentUniform,traffic.dents.data(),SHADER_UNIFORM_VEC4);
         object(parts[Shell],PaintIvory,origin,{1,1,1},shift(traffic.paint,1-.36f*traffic.damage),traffic.yaw,roll);
         object(parts[Windows],Glass,origin,{1,1,1},WHITE,traffic.yaw,roll);
         object(parts[Details],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
         object(parts[Lamps],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
+        const Vector2 normalMesh{};
+        SetShaderValue(shader,extentUniform,&normalMesh,SHADER_UNIFORM_VEC2);
         const Point forward{std::sin(traffic.yaw),std::cos(traffic.yaw)}, right=rightOf(forward);
-        if(traffic.braking)for(float side:{-1.f,1.f}) {
+        if(traffic.braking&&!traffic.detached)for(float side:{-1.f,1.f}) {
             auto lamp=traffic.position-forward*(spec.length*.5f+.027f)+right*(side*spec.width*.37f);
             block(v3(lamp,y+.696f),{.16f,.068f,.067f},{252,54,30,255},Plain,traffic.yaw);
         }
-        if(traffic.patrol())for(int i=0;i<2;i++) {
+        if(traffic.patrol()&&!traffic.detached)for(int i=0;i<2;i++) {
             const bool pulse=int(frameTime*8)%2==i;
             const Color tint=i==0?(pulse?Color{60,179,255,255}:Color{31,64,127,255}):
                                   (pulse?Color{255,54,41,255}:Color{98,25,24,255});
@@ -1163,10 +1199,21 @@ struct World::Data {
         };
         if(cab)display(nose+.013f,h*.934f);
         if(tail)display(-nose-.027f,h*.909f);
-        if(trip.damage>.035f)for(int mark=0;mark<std::min(10,int(trip.damage*17));mark++) {
-            auto h0=seed({float(mark)+2.f,length});
-            part((mark%2==0?1.f:-1.f)*(half+.005f),1.04f+random(h0)*.32f,-nose*.72f+random(h0+71)*length*.72f,
-                 {.012f,.02f,.26f+random(h0+15)*.59f},shift(paint,.52f));
+        const auto& scars=cab?trip.dents:trip.tailDents;
+        for(int zone=0;zone<4;zone++) {
+            const float deform=scars[zone];
+            if(deform<.04f)continue;
+            for(int mark=0;mark<std::min(16,3+int(deform*18));mark++) {
+                const auto markSeed=seed({float(mark+2),float(zone+12)});
+                const bool flank=zone<2;
+                const float side=zone==0||zone==3?-1.f:1.f;
+                const float y=.80f+random(markSeed)*(.36f+deform*.29f);
+                const float along=(random(markSeed+21)-.5f)*(flank?length*.57f:trip.bus.width*.79f);
+                const float extent=.085f+random(markSeed+52)*deform*.46f;
+                part(flank?side*(half+.014f):along,y,flank?along:side*(nose+.062f),
+                     flank?Vector3{.026f,.018f+deform*.048f,extent}:Vector3{extent,.018f+deform*.048f,.025f},
+                     mark%3==0?Color{134,141,148,255}:shift(frame,.64f),Plain);
+            }
         }
         groundShadow(position+Point{.34f,.23f},floor-.071f,trip.bus.width*1.48f,length*1.13f,yaw,1.f);
     }

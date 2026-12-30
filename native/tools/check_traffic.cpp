@@ -13,6 +13,30 @@ int main(int argc,char** argv) {
     assert(overlap({{0,0},0,1,3},{{1.65f,0},0,1,2}).overlap>.2f);
     assert(overlap({{0,0},0,1,3},{{2.4f,0},0,1,2}).overlap==0);
     assert(overlap({{0,0},.86f,1,3},{{0,1},2.3f,1,2}).overlap>0);
+    {
+        Vehicle waiting;
+        for(int i=0;i<100;i++)updateHorn(waiting,true,.02f);
+        assert(waiting.hornTime==0);
+        for(int i=0;i<40;i++)updateHorn(waiting,true,.02f);
+        assert(waiting.hornTime>0&&waiting.hornCooldown>3.f);
+        for(int i=0;i<90;i++)updateHorn(waiting,false,.02f);
+        assert(waiting.hornTime==0&&waiting.waitBehind==0);
+        Vehicle scrape; scrape.kind=VehicleKind::Sedan;
+        const auto mass=vehicleSpec(scrape.kind).mass;
+        vehicleImpact(scrape,{mass*2.f,0},{-.9f,0});
+        for(int i=0;i<240;i++)updateWreck(scrape,.01f);
+        assert(std::abs(scrape.roll)<.2f&&scrape.dents[1]>.05f);
+        Vehicle side; side.kind=VehicleKind::Sedan;side.speed=6.f;
+        vehicleImpact(side,{mass*16.f,0},{-.9f,.8f});
+        assert(side.detached&&side.hornTime>0&&side.dents[1]>.8f&&std::abs(side.spinVelocity)>.1f);
+        bool tipped=false;
+        for(int i=0;i<900;i++){
+            updateWreck(side,.01f);
+            tipped=tipped||std::abs(side.roll)>1.30f;
+        }
+        assert(tipped&&side.position.x>5.f&&side.speed<.05f);
+        std::cout<<"Timed queue horn, impact horn, shallow scrape and rollover passed\n";
+    }
     for(const auto& line:map.routes) {
         Trip waiting(line,buses[0]);
         Traffic passing(map,line);

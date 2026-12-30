@@ -19,6 +19,7 @@ private:
     AudioStream engine{};
     bool valid{},silent{},paused{};
     float crank{}, hum{}, sirenPhase{}, sirenWail{}, noise{}, filtered{}, tire{}, impact{}, impactStrength{}, air{};
+    std::array<float,3> hornPhase{}, hornLevel{};
     unsigned seed=0x518a9c3;
     unsigned lastCrash{};
     std::array<short,1024> waveform{};

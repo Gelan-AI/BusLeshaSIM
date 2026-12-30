@@ -88,6 +88,8 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
     }
     const float speed=std::abs(trip->signedSpeed());
     const float police=traffic?traffic->siren(trip->position):0;
+    const auto horn=traffic?traffic->horns(trip->position):std::array<float,3>{};
+    constexpr float pitches[]{276.f,426.f,592.f};
     constexpr float wrapping=6.283185307f, sample=1.f/22050;
     const float speaking=current?.61f:1.f;
     for(auto& pcm:waveform) {
@@ -106,9 +108,16 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
         const float crush=impactAmplitude*(filtered*23000.f+random*7700.f+std::sin(hum*1.31f)*4900.f);
         const float doors=air*((random-old)*1000.f+filtered*2400.f);
         const float siren=police*(std::sin(sirenPhase)*.77f+std::sin(sirenPhase*2)*.20f)*2850.f;
+        float horns=0;
+        for(int i=0;i<3;i++) {
+            hornPhase[i]=std::fmod(hornPhase[i]+wrapping*pitches[i]*sample,wrapping);
+            hornLevel[i]=std::lerp(hornLevel[i],horn[i],horn[i]>hornLevel[i]?.013f:.005f);
+            const float tone=std::sin(hornPhase[i])*.59f+std::sin(hornPhase[i]*2)*.24f+std::sin(hornPhase[i]*3)*.10f;
+            horns+=hornLevel[i]*tone*(i==0?4500.f:3400.f);
+        }
         impact=std::max(0.f,impact-sample);
         air=std::max(0.f,air-sample);
-        pcm=short(std::clamp(drive*speaking+crush+doors+siren*speaking,-32000.f,32000.f));
+        pcm=short(std::clamp(drive*speaking+crush+doors+(siren+horns)*speaking,-32000.f,32000.f));
     }
     UpdateAudioStream(engine,waveform.data(),int(waveform.size()));
 }

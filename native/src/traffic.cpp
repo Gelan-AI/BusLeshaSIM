@@ -7,11 +7,15 @@
 
 namespace {
 constexpr float cellSize=80;
-constexpr std::array<VehicleSpec,8> specs{{
+constexpr std::array<VehicleSpec,std::size_t(VehicleKind::Count)> specs{{
     {3.94f,1.72f,1.46f,1150,14.7f}, {4.65f,1.81f,1.49f,1450,15.4f},
     {4.78f,1.97f,1.76f,1890,14.2f}, {5.41f,2.02f,2.49f,2530,12.4f},
     {8.10f,2.40f,3.55f,7400,10.5f}, {10.5f,2.52f,3.15f,11500,10.9f},
     {2.15f,.81f,1.18f,242,14.1f}, {4.72f,1.89f,1.54f,1700,18.1f},
+    {4.68f,1.84f,1.51f,1540,14.7f}, {4.28f,1.79f,1.31f,1320,16.3f},
+    {5.37f,1.99f,1.85f,2100,13.4f}, {6.18f,2.13f,2.67f,3350,12.0f},
+    {4.55f,1.78f,1.49f,1480,15.2f}, {5.65f,2.04f,2.73f,3160,13.1f},
+    {7.74f,2.34f,2.95f,6100,10.8f},
 }};
 constexpr std::array<Color,16> paints{{
     {181,185,187,255},{39,72,104,255},{168,62,54,255},{209,211,198,255},
@@ -19,6 +23,10 @@ constexpr std::array<Color,16> paints{{
     {120,148,158,255},{196,132,49,255},{75,111,113,255},{210,204,173,255},
     {77,98,133,255},{86,94,83,255},{117,62,52,255},{207,212,214,255},
 }};
+float cross(Point a,Point b){return a.z*b.x-a.x*b.z;}
+Point angular(float w,Point r){return {r.z*w,-r.x*w};}
+float moment(float mass,float width,float length){return mass*(width*width+length*length)/12.f;}
+constexpr float Pi=3.14159265359f;
 Point heading(float yaw) {return {std::sin(yaw),std::cos(yaw)};}
 float angle(Point direction) {return std::atan2(direction.x,direction.z);}
 std::uint64_t key(int x,int z) { return (std::uint64_t(std::uint32_t(x))<<32)|std::uint32_t(z); }
@@ -35,7 +43,7 @@ Point along(const Route& route,float progress) {
 }
 Body shape(const Vehicle& c) {
     const auto& spec=vehicleSpec(c.kind);
-    return {c.position,c.yaw,spec.width*.5f,spec.length*.5f};
+    return {c.position,c.yaw,(spec.width*std::abs(std::cos(c.roll))+spec.height*std::abs(std::sin(c.roll)))*.5f,spec.length*.5f};
 }
 Body shape(const Trip& t) {return {t.position,t.yaw,t.bus.width*.485f,t.bus.cabLength()*.487f};}
 Body trailerShape(const Trip& t) {return {t.trailerPosition(),t.trailerYaw,t.bus.width*.484f,t.bus.trailerLength()*.485f};}
@@ -55,8 +63,64 @@ Contact overlap(Body a,Body b) {
         if(penetration<=0)return {};
         if(penetration<hit.overlap)hit={k*(delta<0?-1.f:1.f),penetration};
     }
+    const auto tangent=rightOf(hit.normal);
+    const auto center=(a.position+b.position)*.5f;
+    const auto aSide=dot(a.position-center,tangent), bSide=dot(b.position-center,tangent);
+    const auto tangentAt=.5f*(std::max(aSide-reach(a,tangent),bSide-reach(b,tangent))+
+                              std::min(aSide+reach(a,tangent),bSide+reach(b,tangent)));
+    hit.point=center+tangent*tangentAt+
+              hit.normal*(.5f*(reach(b,hit.normal)-reach(a,hit.normal)));
     return hit;
 }
+
+void updateHorn(Vehicle& car,bool blocked,float dt) {
+    car.hornTime=std::max(0.f,car.hornTime-dt);
+    car.hornCooldown=std::max(0.f,car.hornCooldown-dt);
+    car.waitBehind=blocked?car.waitBehind+dt:0;
+    if(car.waitBehind>2.65f&&car.hornCooldown==0) {
+        car.hornTime=.52f;
+        car.hornCooldown=4.5f;
+    }
+}
+
+void vehicleImpact(Vehicle& car,Point impulse,Point point) {
+    const auto& spec=vehicleSpec(car.kind);
+    const auto f=heading(car.yaw), side=rightOf(f), offset=point-car.position;
+    if(!car.detached) car.momentum=f*car.speed;
+    car.momentum=car.momentum+impulse*(1/spec.mass);
+    car.spinVelocity=std::clamp(car.spinVelocity+cross(offset,impulse)/moment(spec.mass,spec.width,spec.length),-7.f,7.f);
+    const float intensity=length(impulse)/spec.mass;
+    const auto from=Point{dot(offset,side)/spec.width,dot(offset,f)/spec.length};
+    const int panel=std::abs(from.x)>std::abs(from.z)?(from.x>0?1:0):(from.z>0?2:3);
+    const float crush=std::clamp((intensity-.38f)*.091f,0.f,.94f);
+    car.dents[panel]=std::min(1.f,car.dents[panel]+crush);
+    car.damage=std::min(1.f,car.damage+crush*.76f);
+    const float lateral=dot(impulse,side)/spec.mass;
+    const float lever=std::min(.68f,spec.height*.39f);
+    const float inertia=(spec.height*spec.height+spec.width*spec.width)/12.f;
+    car.rollSpeed=std::clamp(car.rollSpeed+lateral*lever/(inertia+.24f)*.79f,-13.f,13.f);
+    car.detached=car.detached||intensity>1.0f;
+    if(car.detached)car.detachedTime=0;
+    if(intensity>.7f) {car.hornTime=.47f+std::min(.37f,intensity*.034f);car.hornCooldown=3.6f;}
+}
+
+void updateWreck(Vehicle& car,float dt) {
+    car.detachedTime+=dt;
+    const float velocity=length(car.momentum);
+    const float grip=std::abs(std::cos(car.roll))>.72f?3.3f:5.7f;
+    if(velocity>0)car.momentum=car.momentum*std::max(0.f,1.f-grip*dt/velocity);
+    car.position=car.position+car.momentum*dt;
+    car.yaw=std::remainder(car.yaw+car.spinVelocity*dt,2*Pi);
+    car.spinVelocity*=std::exp(-dt*(.85f+std::abs(std::sin(car.roll))*1.65f));
+    const auto pivot=std::round(car.roll/(Pi*.5f))*(Pi*.5f);
+    const float edge=car.roll-pivot;
+    const float restoring=-15.f*std::sin(edge*2.f);
+    car.rollSpeed=(car.rollSpeed+restoring*dt)*std::exp(-dt*(.72f+std::abs(std::sin(car.roll))*.62f));
+    car.roll=std::remainder(car.roll+car.rollSpeed*dt,2*Pi);
+    if(std::abs(edge)<.014f&&std::abs(car.rollSpeed)<.065f){car.roll=pivot;car.rollSpeed=0;}
+    car.speed=length(car.momentum);
+}
+
 
 Traffic::Traffic(const Map& map,const Route& route):map_(map),route_(route),pattern(46027u+unsigned(route.shape.size())) {
     vehicles.reserve(23);
@@ -79,18 +143,21 @@ float Traffic::random() {
 }
 void Traffic::seedTraffic(float progress) {
     vehicles.clear();
-    for(int i=0;i<16;i++) {
+    for(int i=0;i<22;i++) {
         const int direction=i%2==0?1:-1;
-        const float offset=i==0?42.f:i<12?48.f+(i/2)*58.f+random()*24:i%2==0?-62.f:-140.f;
+        const float offset=i==0?42.f:i<16?46.f+(i/2)*42.f+random()*15:-42.f-38.f*((i-16)/2)-14.f*(i%2);
         spawn(progress+offset,direction);
     }
 }
 void Traffic::spawn(float progress,int direction) {
     Vehicle car;
-    const float pick=random();
-    car.kind=pick<.28f?VehicleKind::Sedan:pick<.50f?VehicleKind::Hatchback:pick<.69f?VehicleKind::Crossover:
-             pick<.81f?VehicleKind::Van:pick<.89f?VehicleKind::Truck:pick<.95f?VehicleKind::CityBus:VehicleKind::Motorcycle;
-    car.paint=paints[std::size_t(random()*paints.size())];
+    static constexpr VehicleKind fleet[]={VehicleKind::Sedan,VehicleKind::Hatchback,VehicleKind::Crossover,
+        VehicleKind::Taxi,VehicleKind::Wagon,VehicleKind::Sedan,VehicleKind::Minibus,VehicleKind::Pickup,
+        VehicleKind::Coupe,VehicleKind::Van,VehicleKind::Motorcycle,VehicleKind::CityBus,
+        VehicleKind::Sedan,VehicleKind::Flatbed,VehicleKind::Hatchback,VehicleKind::Ambulance,VehicleKind::Truck};
+    car.kind=fleet[std::size_t(random()*std::size(fleet))];
+    car.paint=car.kind==VehicleKind::Taxi?Color{236,183,45,255}:
+              car.kind==VehicleKind::Ambulance?Color{234,232,218,255}:paints[std::size_t(random()*paints.size())];
     car.direction=direction;car.progress=progress;
     car.wanted=vehicleSpec(car.kind).speed*(.82f+random()*.23f);
     car.speed=car.wanted*(.67f+random()*.28f);
@@ -148,13 +215,17 @@ void Traffic::position(Vehicle& car) const {
     car.yaw=angle(tangent)+car.spin;
 }
 void Traffic::move(Vehicle& c,const Trip& trip,float dt) {
-    if(c.patrol())return;
+    if(c.detached){updateHorn(c,false,dt);updateWreck(c,dt);return;}
+    if(c.patrol()){updateHorn(c,false,dt);return;}
     float target=c.wanted*(1-.37f*c.damage);
     const auto& spec=vehicleSpec(c.kind);
     const Point front=heading(c.yaw);
+    bool queued=false;
     auto consider=[&](Body bus) {
         const auto side=rightOf(front);
         const float gap=dot(bus.position-c.position,front)-reach(bus,front)-spec.length*.5f;
+        queued=queued||(gap>=-.12f&&gap<7.5f&&std::abs(dot(bus.position-c.position,side))<reach(bus,side)+.18f&&
+                        trip.speed<.4f&&c.speed<.7f&&!trip.doors);
         if(gap>-.3f&&gap<27&&std::abs(dot(bus.position-c.position,side))<reach(bus,side)+spec.width*.47f)
             target=std::min(target,std::max(0.f,(gap-3.4f)*.83f)+std::max(0.f,trip.signedSpeed()*dot(heading(bus.yaw),front))*.82f);
     };
@@ -167,6 +238,7 @@ void Traffic::move(Vehicle& c,const Trip& trip,float dt) {
         target=std::min(target,std::max(0.f,(gap-3.7f)*.85f)+car.speed*.79f);
     }
     if(!c.road&&c.progress<0 && c.direction<0) target=std::min(5.5f,target);
+    updateHorn(c,queued,dt);
     const float change=std::clamp(target-c.speed,-5.7f*dt,2.1f*dt);
     c.braking=change<-.009f;
     c.speed=std::clamp(c.speed+change,0.f,c.wanted*1.25f);
@@ -211,6 +283,7 @@ void Traffic::patrol(const Trip& trip,float dt) {
                                            22.f-15.f*std::min(1.f,std::abs(steering)));
     police->braking=police->speed>target+.3f;
     police->speed+=std::clamp(target-police->speed,-8.f*dt,5.2f*dt);
+    if(police->detached)return;
     if(gap<8.5f&&trip.speed<.8f)police->speed=0;
     police->position=police->position+heading(police->yaw)*(police->speed*dt);
     if(checking)stopTime+=dt;
@@ -225,6 +298,18 @@ float Traffic::siren(Point ear)const {
     for(const auto& v:vehicles)if(v.patrol())return std::clamp(1.0f-length(v.position-ear)/180.f,0.f,.85f);
     return 0;
 }
+std::array<float,3> Traffic::horns(Point ear) const {
+    std::array<float,3> volume{};
+    for(const auto& car:vehicles) {
+        if(car.hornTime<=0)continue;
+        const float gain=std::max(0.f,1.f-length(car.position-ear)/96.f);
+        const float envelope=std::min(1.f,car.hornTime*15.f);
+        const float mass=vehicleSpec(car.kind).mass;
+        const int voice=mass>3800?0:mass<700?2:1;
+        volume[voice]=std::min(1.f,volume[voice]+gain*envelope*.83f);
+    }
+    return volume;
+}
 bool Traffic::resolve(Trip& trip,Body other,Vehicle* car) {
     const Body front=shape(trip);
     Contact hit=overlap(front,other);
@@ -234,26 +319,34 @@ bool Traffic::resolve(Trip& trip,Body other,Vehicle* car) {
         if(trail.overlap>hit.overlap){hit=trail;rearHit=true;}
     }
     if(hit.overlap<=0)return false;
-    const auto myHeading=heading(trip.yaw);
     const auto hisHeading=car?heading(car->yaw):Point{};
-    const auto relative=heading(rearHit?trip.trailerYaw:trip.yaw)*trip.signedSpeed()-hisHeading*(car?car->speed:0);
+    const auto relative=heading(rearHit?trip.trailerYaw:trip.yaw)*trip.signedSpeed()+trip.slideVelocity
+                         -(car?(car->detached?car->momentum:hisHeading*car->speed)+angular(car->spinVelocity,hit.point-car->position):Point{});
     const float approach=-dot(relative,hit.normal);
     const float myMass=trip.bus.mass;
     const float hisMass=car?vehicleSpec(car->kind).mass:1e10f;
     const float share=hisMass/(myMass+hisMass);
-    const float magnitude=std::max(0.f,approach)*(car?1.16f:1.04f);
-    Point shift=hit.normal*(hit.overlap+.055f);
-    trip.applyContact(shift*share,hit.normal*(magnitude*share),
-                      std::min(1.45f,magnitude*.115f)*dot(hit.normal,rightOf(myHeading))*(rearHit?-.65f:1.f));
+    const auto leverA=cross(hit.point-(rearHit?trip.trailerPosition():trip.position),hit.normal);
+    const auto inertiaA=moment(myMass,trip.bus.width,trip.bus.cabLength());
+    const auto leverB=car?cross(hit.point-car->position,hit.normal):0.f;
+    const auto inertiaB=car?moment(hisMass,vehicleSpec(car->kind).width,vehicleSpec(car->kind).length):1e10f;
+    const float inverseMass=1.f/myMass+1.f/hisMass+leverA*leverA/inertiaA+leverB*leverB/inertiaB;
+    const float impulse=std::max(0.f,approach)*(car?1.19f:1.04f)/inverseMass;
+    const Point shift=hit.normal*(hit.overlap+.025f);
+    trip.applyContact(shift*share,hit.normal*(impulse/myMass),std::clamp(impulse*leverA/inertiaA,-1.7f,1.7f));
     if(car) {
-        car->slide=car->slide-shift*(1-share)-hit.normal*std::min(1.75f,magnitude*(1-share)*.12f);
-        car->speed=std::max(0.0f,car->speed-dot(hit.normal,hisHeading)*magnitude*(1-share));
-        car->spinVelocity-=dot(hit.normal,rightOf(hisHeading))*std::min(4.5f,magnitude*(1-share)*.58f);
-        car->damage=std::min(1.f,car->damage+std::max(0.f,approach-1.6f)*.038f);
-        if(car->patrol())car->position=car->position-shift*(1-share);
-        else position(*car);
+        if(impulse>0.f)vehicleImpact(*car,hit.normal*(-impulse),hit.point);
+        if(car->detached||car->patrol())car->position=car->position-shift*(1-share);
+        else {car->slide=car->slide-shift*(1-share);position(*car);}
     }
+    if(approach>.65f&&car){car->hornTime=std::max(.48f,car->hornTime);car->hornCooldown=3.8f;}
     if(approach>1.0f&&incidentCooldown<=0) {
+        auto body=rearHit?trailerShape(trip):shape(trip);
+        const auto offset=hit.point-body.position,f=heading(body.yaw);
+        const float side=dot(offset,rightOf(f))/body.halfWidth, end=dot(offset,f)/body.halfLength;
+        auto& dents=rearHit?trip.tailDents:trip.dents;
+        auto& dent=dents[std::abs(side)>std::abs(end)?(side>0?1:0):(end>0?2:3)];
+        dent=std::min(1.f,dent+approach*.074f);
         trip.damage=std::min(1.f,trip.damage+std::max(0.f,approach-.75f)*(car?.025f:.043f));
         trip.shake=std::clamp(approach*.072f,.12f,1.f);
         recent={++serial,approach,car!=nullptr};
@@ -297,6 +390,56 @@ void Traffic::obstacles(Trip& trip) {
         resolve(trip,{platform+r*.24f,angle(forward),1.03f,2.65f},nullptr);
     }
 }
+void Traffic::wreckContacts() {
+    for(std::size_t i=0;i<vehicles.size();++i)for(std::size_t j=i+1;j<vehicles.size();++j) {
+        auto& a=vehicles[i];auto& b=vehicles[j];
+        if((!a.detached&&!b.detached)||length(a.position-b.position)>12.f)continue;
+        const auto hit=overlap(shape(a),shape(b));
+        if(hit.overlap<=0)continue;
+        const auto sa=vehicleSpec(a.kind),sb=vehicleSpec(b.kind);
+        const auto ar=hit.point-a.position,br=hit.point-b.position;
+        const auto v=(a.detached?a.momentum:heading(a.yaw)*a.speed)+angular(a.spinVelocity,ar)
+                   -(b.detached?b.momentum:heading(b.yaw)*b.speed)-angular(b.spinVelocity,br);
+        const float closing=-dot(v,hit.normal);
+        const float inverseMass=1.f/sa.mass+1.f/sb.mass;
+        const float ca=cross(ar,hit.normal),cb=cross(br,hit.normal);
+        const float impulse=std::max(0.f,closing)*1.12f/(inverseMass+
+            ca*ca/moment(sa.mass,sa.width,sa.length)+cb*cb/moment(sb.mass,sb.width,sb.length));
+        if(closing>.26f) {
+            vehicleImpact(a,hit.normal*impulse,hit.point);
+            vehicleImpact(b,hit.normal*(-impulse),hit.point);
+        }
+        const float push=hit.overlap+.012f;
+        const auto shiftA=hit.normal*(push*sb.mass/(sa.mass+sb.mass));
+        const auto shiftB=hit.normal*(-push*sa.mass/(sa.mass+sb.mass));
+        a.position=a.position+shiftA;b.position=b.position+shiftB;
+        if(!a.detached)a.slide=a.slide+shiftA;
+        if(!b.detached)b.slide=b.slide+shiftB;
+    }
+    for(auto& car:vehicles) {
+        if(!car.detached||car.speed<.18f)continue;
+        const auto center=car.position;
+        const auto cell=staticCells.find(key(grid(center.x),grid(center.z)));
+        if(cell==staticCells.end())continue;
+        for(auto* item:cell->second) {
+            const auto& pts=item->points;
+            auto stop=[&](Body barrier){
+                auto hit=overlap(shape(car),barrier);
+                if(hit.overlap<=0)return;
+                car.position=car.position+hit.normal*(hit.overlap+.013f);
+                const auto closing=-dot(car.momentum,hit.normal);
+                if(closing>.24f)vehicleImpact(car,hit.normal*(closing*vehicleSpec(car.kind).mass*1.13f),hit.point);
+            };
+            if(pts.size()==1){stop({pts.front(),0,.2f,.2f});continue;}
+            for(std::size_t k=1;k<pts.size();++k) {
+                const auto line=pts[k]-pts[k-1];
+                if(length(line)>.15f&&length(center-segmentPoint(center,pts[k-1],pts[k]))<6.5f)
+                    stop({pts[k-1]+line*.5f,angle(line),.17f,length(line)*.5f});
+            }
+        }
+    }
+}
+
 void Traffic::update(Trip& trip,float dt) {
     incidentCooldown=std::max(0.0f,incidentCooldown-dt);
     crossingTimer-=dt;
@@ -321,14 +464,16 @@ void Traffic::update(Trip& trip,float dt) {
         if(length(car.position-trip.position)<size)
             resolve(trip,shape(car),&car);
     }
+    wreckContacts();
     if(trip.speed>.04f||length(trip.slideVelocity)>.05f)obstacles(trip);
     else if(lastCheck.x>1e5f)lastCheck=trip.position;
     std::erase_if(vehicles,[&](const Vehicle& car){
         if(car.patrol())return false;
+        if(car.detached)return length(car.position-trip.position)>340.f||car.detachedTime>85.f;
         if(car.road)return car.progress<-.6f||car.progress>car.roadLength+.6f;
         return std::abs(car.progress-trip.progress)>510.f;
     });
-    if(vehicles.size()<16) {
+    if(vehicles.size()<22) {
         const int direction=random()<.54f?1:-1;
         const auto offset=direction<0?355+random()*75:(random()<.60f?-170-random()*110:330+random()*55);
         const auto pos=trip.progress+offset;
