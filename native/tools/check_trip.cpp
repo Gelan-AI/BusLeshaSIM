@@ -1,48 +1,92 @@
 #include "../src/assets.hpp"
 #include "../src/game.hpp"
+#include "../src/terrain_surface.hpp"
 #include <algorithm>
+#include <array>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 
 int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==3);
+    assert(map.routes.size()==6&&buses.size()==8);
     {
-        Trip manual(map.routes.front(),buses[0],false);
-        manual.parked=false;
-        manual.speed=7;
-        const auto initial=manual.yaw;
-        manual.update(.15f,{true,false,1});
-        assert(angleDiff(initial,manual.yaw)>0);
-        manual.assist=true;
-        manual.update(.15f,{true,false,1});
-        assert(manual.lane<0);
-    }
-    std::size_t served=0;
-    for(const auto& route:map.routes)for(const auto& bus:buses) {
-        Trip trip(route,bus,true);
-        const float delta=1.0f/60;
-        for(std::size_t stop=0;stop<route.stops.size();++stop) {
-            assert(trip.atStop()&&trip.index==int(stop));
-            assert(trip.toggleDoors().empty());
-            const float position=trip.progress;
-            assert(!trip.toggleDoors().empty());
-            for(int i=0;i<4200&&trip.exchanging;i++)trip.update(delta,{true,false,0});
-            assert(trip.ready&&trip.progress==position&&trip.passengers<=bus.capacity);
-            assert(trip.toggleDoors().empty());
-            ++served;
-            if(trip.finished)break;
-            for(int frame=0;frame<22000&&!trip.atStop();frame++) {
-                const bool brake=trip.remaining()<std::max(3.0f,trip.speed*trip.speed/8.2f+5);
-                trip.update(delta,{!brake,brake,0});
-            }
-            assert(trip.atStop());
+        Trip manual(map.routes.front(),buses[0]);
+        const float initial=manual.yaw;
+        for(int i=0;i<75;i++)manual.update(.02f,{false,false,1});
+        assert(manual.steering>.4f&&manual.yaw==initial);
+        for(int i=0;i<110;i++)manual.update(.02f,{true,false,1});
+        assert(angleDiff(initial,manual.yaw)>.2f);
+        assert(!manual.switchDirection());
+
+        assert(manual.recover());
+        const auto start=manual.position;
+        manual.yaw+=1.570796327f;
+        const Point direction{std::sin(manual.yaw),std::cos(manual.yaw)};
+        for(int i=0;i<1150;i++)manual.update(.02f,{true,false,0});
+        assert(dot(manual.position-start,direction)>195&&manual.routeOffset>60);
+        assert(manual.speed*3.6f<=buses[0].topSpeed+.015f);
+        for(int i=0;i<320;i++)manual.update(.02f,{false,true,0});
+        const Point before=manual.position;
+        assert(manual.switchDirection()&&manual.reverse);
+        for(int i=0;i<580;i++)manual.update(.02f,{true,false,0});
+        assert(dot(manual.position-before,direction)<-16);
+        assert(manual.signedSpeed()<-.3f&&manual.speed*3.6f<=manual.limit()+.01f);
+        assert(manual.recover()&&!manual.reverse&&manual.atStop());
+
+        Trip articulated(map.routes[0],buses[6]);
+        for(int i=0;i<180;i++)articulated.update(.02f,{true,false,1});
+        assert(std::abs(angleDiff(articulated.yaw,articulated.trailerYaw))>.08f);
+        assert(std::abs(angleDiff(articulated.yaw,articulated.trailerYaw))<=.931f);
+        assert(length(articulated.trailerPosition()-articulated.position)>6);
+        for(auto& spec:buses) {
+            Trip speedLimited(map.routes[0],spec);
+            for(int i=0;i<2800;i++)speedLimited.update(.02f,{true,false,0});
+            assert(std::abs(speedLimited.speed*3.6f-spec.topSpeed)<.035f);
         }
-        assert(trip.finished&&trip.passengers==0&&trip.boarded==trip.transported);
-        std::cout<<"Route "<<route.number<<": "<<route.stops.size()<<" stops, "
-                 <<trip.transported<<" delivered, "<<bus.capacity<<" capacity\n";
+        std::cout<<"Free driving, stationary steering, reverse and model-specific limits passed\n";
     }
-    assert(served==216);
+
+    std::size_t served=0,stops=0;
+    for(const auto& route:map.routes) {
+        stops+=route.stops.size();
+        for(const auto& bus:buses) {
+            Trip trip(route,bus);
+            const float delta=1.0f/60;
+            for(std::size_t stop=0;stop<route.stops.size();++stop) {
+                if(stop>0)assert(trip.recover());
+                assert(trip.atStop()&&trip.index==int(stop));
+                assert(trip.toggleDoors().empty());
+                const Point position=trip.position;
+                assert(!trip.toggleDoors().empty());
+                for(int i=0;i<4200&&trip.exchanging;i++)trip.update(delta,{true,false,0});
+                assert(trip.ready&&length(trip.position-position)<.001f&&trip.passengers<=bus.capacity);
+                assert(trip.toggleDoors().empty());
+                ++served;
+            }
+            assert(trip.finished&&trip.passengers==0&&trip.boarded==trip.transported);
+        }
+        std::cout<<"Route "<<route.number<<": "<<route.stops.size()<<" stops on all "<<buses.size()<<" buses\n";
+    }
+    assert(served==stops*buses.size());
+    std::cout<<"Boarding and completion verified at "<<stops<<" stops\n";
+
+    const std::array<Point,4> river{{{75,30},{75,190},{250,190},{250,30}}};
+    GroundMask pavement({0,0,252,252});
+    pavement.polygon(river,Ground::Water);
+    pavement.road({-25,126},{300,126},8,Ground::Sidewalk);
+    pavement.road({-25,126},{300,126},6,Ground::Asphalt);
+    pavement.stripe({-25,126},{300,126},.29f);
+    auto at=[&](Point point) {
+        return Ground(pavement.bytes()[std::size_t(point.z/252*GroundMask::resolution)*GroundMask::resolution+
+                                       std::size_t(point.x/252*GroundMask::resolution)]);
+    };
+    assert(at({120,126})==Ground::Stripe);
+    assert(at({120,130})==Ground::Asphalt);
+    assert(at({120,133})==Ground::Sidewalk);
+    assert(at({120,155})==Ground::Water);
+    assert(at({20,20})==Ground::Grass);
+    std::cout<<"A single ground material per pixel at road, lane marking, sidewalk and river intersections\n";
 }

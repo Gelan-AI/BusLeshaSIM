@@ -1,5 +1,6 @@
 #pragma once
 #include "raylib.h"
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -66,34 +67,45 @@ struct Bus {
     const char* name;
     const char* type;
     const char* photo;
-    float length, topSpeed, engine;
+    float length, width, height, wheelbase, rearAxle, frontSection, topSpeed, engine, mass;
     int capacity;
     Color paint, roof, accent;
+    bool articulated() const { return frontSection>0; }
+    float cabLength() const { return articulated()?frontSection:length; }
+    float trailerLength() const { return length-cabLength(); }
 };
-extern const Bus buses[3];
-struct Inputs { bool gas{}, brake{}; int steer{}; };
+extern const std::array<Bus,8> buses;
+struct Inputs { bool gas{}, brake{}; float steer{}; };
 
 class Trip {
 public:
     const Route& route;
     const Bus& bus;
     Point position{};
-    float yaw{}, speed{}, progress{}, elapsed{}, lane{}, doorAnimation{};
-    float damage{},shake{},collisionYaw{};
-    Point slideVelocity{},collisionOffset{};
+    float yaw{}, trailerYaw{}, speed{}, steering{}, progress{}, elapsed{}, doorAnimation{};
+    float damage{},shake{},collisionYaw{},routeOffset{};
+    Point slideVelocity{};
     int index{}, passengers{}, transported{}, boarded{};
-    bool doors{}, ready{}, parked{true}, finished{}, assist{true}, missed{};
+    bool doors{}, ready{}, parked{true}, finished{}, reverse{}, missed{};
     int remainingOff{},remainingOn{}, totalOff{},totalOn{};
     float exchangeTimer{};
     bool exchanging{};
-    Trip(const Route& r,const Bus& b,bool assistMode);
+    Trip(const Route& r,const Bus& b);
     void update(float dt,Inputs inputs);
     const Stop& stop() const;
     float remaining() const;
+    float signedSpeed() const { return reverse?-speed:speed; }
+    float limit() const;
+    Point hitch() const;
+    Point trailerPosition() const;
     bool atStop() const;
     int queued() const;
     int alightCount() const;
     std::string toggleDoors();
+    bool switchDirection();
     bool recover();
     void applyContact(Point correction,Point deltaV,float spin);
+private:
+    Point lastProjection{};
+    void updateNavigation();
 };

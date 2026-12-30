@@ -12,7 +12,7 @@ ORIGIN = (87.135, 53.765)
 Z = 11
 METERS = 111195.0
 X_SCALE = METERS * math.cos(math.radians(ORIGIN[1]))
-GRID = (-7200, -13800, 32, 863, 650)
+GRID = (-9500, -18800, 32, 950, 820)
 
 
 def world(lon, lat):

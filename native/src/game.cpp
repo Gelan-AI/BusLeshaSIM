@@ -131,18 +131,33 @@ std::string Route::street(float at) const {
     return p==streets.begin()?"Новокузнецк":std::prev(p)->name;
 }
 
-const Bus buses[3] = {
-    {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,68,1.55f,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
-    {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,70,1.65f,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
-    {"ПАЗ «Вектор NEXT»","Автобус среднего класса","paz.jpg",8.8f,73,1.88f,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
-};
+const std::array<Bus,8> buses{{
+    {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,2.50f,2.88f,5.96f,-2.36f,0,68,1.55f,12800,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
+    {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,2.50f,3.05f,5.82f,-2.35f,0,74,1.65f,12450,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
+    {"ПАЗ «Вектор NEXT»","Средний","paz.jpg",8.8f,2.41f,2.91f,4.76f,-2.36f,0,82,1.88f,7450,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
+    {"КАвЗ-4270","Средний низкопольный","kavz.jpg",10.23f,2.50f,3.24f,4.90f,-2.38f,0,76,1.72f,9550,84,{212,218,220,255},{225,225,222,255},{41,106,164,255}},
+    {"МАЗ-203.047","Большой низкопольный","maz.jpg",11.98f,2.54f,3.19f,5.90f,-2.39f,0,79,1.52f,11900,103,{222,179,73,255},{225,216,185,255},{55,65,68,255}},
+    {"НефАЗ-5299","Большой низкопольный","nefaz.jpg",11.99f,2.50f,3.20f,5.96f,-2.37f,0,72,1.61f,12300,105,{223,223,216,255},{219,222,220,255},{28,112,175,255}},
+    {"ЛиАЗ-6213.65","Сочленённый · 3 оси","artic-liaz.jpg",18.04f,2.50f,3.04f,5.96f,-3.15f,10.43f,63,1.27f,17300,155,{227,231,228,255},{216,223,223,255},{34,131,92,255}},
+    {"Икарус-280.33","Исторический · сочленённый","ikarus.jpg",16.50f,2.50f,3.16f,5.40f,-2.44f,9.42f,58,1.23f,12900,140,{224,157,48,255},{227,174,81,255},{244,228,194,255}},
+}};
 
-Trip::Trip(const Route& r,const Bus& b,bool assistMode):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),assist(assistMode) {
-    position=position+rightOf({std::sin(yaw),std::cos(yaw)})*1.8f;
+namespace {
+Point headingVector(float direction) { return {std::sin(direction),std::cos(direction)}; }
+}
+Trip::Trip(const Route& r,const Bus& b):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),trailerYaw(yaw) {
+    position=position+rightOf(headingVector(yaw))*1.8f;
+    lastProjection=position;
 }
 const Stop& Trip::stop() const { return route.stops[index]; }
-float Trip::remaining() const { return stop().at-progress; }
-bool Trip::atStop() const { return std::abs(remaining())<16 && length(position-stop().road)<22 && speed<.55f; }
+float Trip::remaining() const {
+    if(routeOffset>24)return length(position-stop().road);
+    return stop().at-progress;
+}
+bool Trip::atStop() const { return length(position-stop().road)<21.5f&&speed<.48f; }
+float Trip::limit() const { return (reverse?std::min(16.f,bus.topSpeed*.23f):bus.topSpeed)*(1-.42f*damage); }
+Point Trip::hitch() const { return position-headingVector(yaw)*(bus.cabLength()*.5f+.41f); }
+Point Trip::trailerPosition() const { return hitch()-headingVector(trailerYaw)*(bus.trailerLength()*.5f+.36f); }
 int Trip::queued() const {
     if(index==int(route.stops.size())-1)return 0;
     return index==0?9:2+(index*13+std::stoi(route.number))%10;
@@ -166,23 +181,45 @@ std::string Trip::toggleDoors() {
     }
     return {};
 }
+bool Trip::switchDirection() {
+    if(speed>.22f||doors||finished)return false;
+    speed=0;
+    reverse=!reverse;
+    return true;
+}
 bool Trip::recover() {
     if(doors||finished)return false;
     progress=std::max(0.0f,stop().at-11);
-    yaw=route.heading(progress);
-    position=route.point(progress)+rightOf({std::sin(yaw),std::cos(yaw)})*1.8f;
-    speed=lane=collisionYaw=shake=0;slideVelocity=collisionOffset={};missed=false;
+    yaw=trailerYaw=route.heading(progress);
+    position=route.point(progress)+rightOf(headingVector(yaw))*1.8f;
+    lastProjection=position;
+    speed=steering=collisionYaw=shake=routeOffset=0;
+    slideVelocity={};missed=reverse=false;
     return true;
 }
 void Trip::applyContact(Point correction,Point deltaV,float spin) {
-    const Point forward{std::sin(yaw),std::cos(yaw)};
+    const Point forward=headingVector(yaw);
     const auto along=dot(forward,deltaV);
-    if(!doors&&!parked) speed=std::max(0.f,speed+along);
+    if(!doors) speed=std::max(0.f,speed+along*(reverse?-1.f:1.f));
     else speed=0;
     position=position+correction;
-    collisionOffset=collisionOffset+correction;
     slideVelocity=slideVelocity+(deltaV-forward*along);
-    collisionYaw=std::clamp(collisionYaw+spin*.18f,-.5f,.5f);
+    collisionYaw=std::clamp(collisionYaw+spin*.42f,-.5f,.5f);
+}
+void Trip::updateNavigation() {
+    if(length(position-lastProjection)<1.5f)return;
+    const auto local=route.nearest(position,progress,125);
+    float gap=length(position-route.point(local));
+    if(gap>25.f) {
+        const auto candidate=route.nearest(position,progress,route.distances.back());
+        const float candidateGap=length(position-route.point(candidate));
+        progress=candidateGap+6.f<gap?candidate:local;
+    } else {
+        progress=local;
+    }
+    routeOffset=length(position-route.point(progress));
+    missed=routeOffset<24&&progress-stop().at>21.5f&&length(position-stop().road)>21.5f;
+    lastProjection=position;
 }
 void Trip::update(float dt,Inputs input) {
     if(finished)return;
@@ -197,30 +234,32 @@ void Trip::update(float dt,Inputs input) {
             else {exchanging=false;ready=true;}
         }
     }
-    if(doors||parked)return;
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
-    collisionYaw*=std::exp(-dt*1.7f);
-    const auto drift=slideVelocity*dt;
-    speed=std::clamp(speed+((input.gas?bus.engine*(1-.42f*damage):0.f)-(input.brake?4.1f:0.f)-.16f-speed*.024f)*dt,0.0f,bus.topSpeed*(1-.42f*damage)/3.6f);
-    if(speed<.035f&&length(slideVelocity)<.035f)return;
-    if(assist) {
-        progress=std::min(route.distances.back(),progress+speed*dt);
-        if(progress>=route.distances.back())speed=0;
-        const float target=route.heading(progress);
-        yaw+=angleDiff(yaw,target+collisionYaw)*(1-std::exp(-dt*(2.5f+speed*.4f)));
-        lane=std::clamp(lane-input.steer*dt*1.65f,-2.35f,2.35f)*std::exp(-dt*.43f);
-        collisionOffset=(collisionOffset+drift)*std::exp(-dt*.89f);
-        if(length(collisionOffset)>5.f)collisionOffset=unit(collisionOffset)*5.f;
-        position=route.point(progress)+rightOf({std::sin(target),std::cos(target)})*(1.8f+lane)+collisionOffset;
+    collisionYaw*=std::exp(-dt*2.0f);
+    const float topAngle=std::min(.55f,std::atan((bus.wheelbase*3.65f)/std::max(1.0f,speed*speed)));
+    const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
+    const float steeringRate=(std::abs(steerTarget)>.001f?.90f:1.55f)*dt;
+    steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
+    if(doors){speed=0;updateNavigation();return;}
+
+    const float motor=input.gas&&!input.brake?bus.engine*(1-.42f*damage)*(reverse?.73f:1.f):0.f;
+    speed=std::clamp(speed+(motor-(input.brake?4.7f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
+    if(input.gas&&speed>.04f)parked=false;
+    if(speed<.015f&&length(slideVelocity)<.018f){updateNavigation();return;}
+
+    const auto oldHitch=hitch();
+    const float travel=signedSpeed()*dt;
+    const float turn=(signedSpeed()*std::tan(steering)/bus.wheelbase+collisionYaw)*dt;
+    const auto backAxle=position+headingVector(yaw)*bus.rearAxle;
+    position=backAxle+headingVector(yaw+turn*.5f)*travel+slideVelocity*dt-headingVector(yaw+turn)*bus.rearAxle;
+    yaw=std::remainder(yaw+turn,6.28318530718f);
+    if(bus.articulated()) {
+        const Point hitchMove=hitch()-oldHitch;
+        trailerYaw+=dot(hitchMove,rightOf(headingVector(trailerYaw))*(-1.f))/std::max(3.2f,bus.trailerLength()*.67f);
+        const float articulation=std::clamp(angleDiff(yaw,trailerYaw),-.93f,.93f);
+        trailerYaw=yaw+articulation;
     } else {
-        yaw+=(input.steer*std::min(.89f,.13f*speed)+collisionYaw)*dt;
-        position=position+Point{std::sin(yaw),std::cos(yaw)}*(speed*dt)+drift;
-        progress=route.nearest(position,progress,40);
-        const Point center=route.point(progress);
-        if(length(center-position)>8.8f) {
-            position=position+(center-position)*std::min(1.0f,dt*6.0f);
-            speed=std::max(0.0f,speed-dt*8);
-        }
+        trailerYaw=yaw;
     }
-    missed=remaining()<-16;
+    updateNavigation();
 }

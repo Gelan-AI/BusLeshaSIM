@@ -14,5 +14,7 @@ public:
     bool cockpit() const;
     void changeCamera();
     void resetCamera();
+    void look(Vector2 movement,float zoom);
+    float viewHeading(float busYaw) const;
     void draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality);
 };

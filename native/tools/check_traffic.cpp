@@ -14,12 +14,12 @@ int main(int argc,char** argv) {
     assert(overlap({{0,0},0,1,3},{{2.4f,0},0,1,2}).overlap==0);
     assert(overlap({{0,0},.86f,1,3},{{0,1},2.3f,1,2}).overlap>0);
     for(const auto& line:map.routes) {
-        Trip waiting(line,buses[0],true);
+        Trip waiting(line,buses[0]);
         Traffic passing(map,line);
         for(int i=0;i<1400;i++){waiting.update(.025f,{});passing.update(waiting,.025f);}
         assert(passing.latestCrash().id==0&&waiting.atStop());
     }
-    Trip trip(route,buses[0],false);
+    Trip trip(route,buses[0]);
     Traffic traffic(map,route);
     assert(traffic.all().size()>=12);
     const auto other=traffic.all()[0];
@@ -46,7 +46,7 @@ int main(int argc,char** argv) {
 
     auto obstacle=std::find_if(map.props.begin(),map.props.end(),[](auto& feature){return feature.kind==0;});
     if(obstacle!=map.props.end()) {
-        Trip obstacleTrip(route,buses[0],false);
+        Trip obstacleTrip(route,buses[0]);
         Traffic obstacles(map,route);
         obstacleTrip.parked=false;
         obstacleTrip.yaw=0;

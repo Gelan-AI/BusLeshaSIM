@@ -8,6 +8,9 @@ Stops and their sequence from the published WikiRoutes directions
 https://wikiroutes.info/novokuznetsk?routes=15518
 https://wikiroutes.info/novokuznetsk?routes=15520
 https://wikiroutes.info/novokuznetsk?routes=15537
+https://wikiroutes.info/novokuznetsk?routes=68853
+https://wikiroutes.info/novokuznetsk?routes=15567
+https://wikiroutes.info/novokuznetsk?routes=68852
 The game uses OSRM-reconstructed geometry between published stops.
 
 Elevation tiles from the publicly available Mapzen Terrain Tiles dataset.
@@ -16,4 +19,5 @@ The land elevation in the simulated area is derived primarily from SRTM.
 SRTM courtesy of NASA, NGA and USGS.
 
 Building textures, sky and vehicle menu illustrations are generated game assets.
+Vehicle roster references: https://fotobus.msk.ru/depot/1181 and https://fotobus.msk.ru/depot/6401
 The Russian public-address recordings are generated in Sound using a fictional announcer voice.

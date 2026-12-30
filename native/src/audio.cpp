@@ -86,7 +86,7 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
         impact=.33f+std::min(.28f,hit.force*.021f);
         impactStrength=std::min(1.0f,.26f+hit.force*.075f);
     }
-    const float speed=trip->speed;
+    const float speed=std::abs(trip->signedSpeed());
     const float police=traffic?traffic->siren(trip->position):0;
     constexpr float wrapping=6.283185307f, sample=1.f/22050;
     const float speaking=current?.61f:1.f;

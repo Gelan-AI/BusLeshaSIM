@@ -1,6 +1,7 @@
 #pragma once
 #include "game.hpp"
 #include <cstdint>
+#include <deque>
 #include <span>
 #include <unordered_map>
 
@@ -44,6 +45,7 @@ private:
     std::unordered_map<std::uint64_t,std::vector<const Feature*>> staticCells;
     std::vector<const Feature*> crossingRoads;
     std::vector<const Feature*> nearbyBuildings;
+    std::deque<Point> history, pursuit;
     std::uint32_t pattern{};
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};
