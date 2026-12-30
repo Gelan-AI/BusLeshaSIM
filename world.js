@@ -316,7 +316,11 @@ export class World {
     this.scene.background = new T.Color('#aec7d5');
     this.scene.fog = new T.FogExp2('#b1c8d2', .00205);
     this.renderer = new T.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const gl = this.renderer.getContext();
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : '';
+    const software = /swiftshader|llvmpipe|software/i.test(gpu);
+    this.renderer.setPixelRatio(software ? .72 : Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setClearColor(0xaec7d5);
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -460,7 +464,7 @@ export class World {
     box(.68,.1,2.65,-.28,.53,0,0x7f6d57);
     box(.08,3.4,.08,.54,1.7,2.9,0x52646b);
     const sign = new T.Mesh(new T.PlaneGeometry(2.86,.71),new T.MeshBasicMaterial({map:panelTexture(sim.route.number+'  '+stop.name,'#2d4d69','#f1f5f0',43),side:T.DoubleSide}));
-    sign.position.set(.55,3.23,1.72);sign.rotation.y=-Math.PI/2;shelter.add(sign);
+    sign.position.set(.55,3.23,1.72);sign.rotation.y=Math.PI/2;shelter.add(sign);
     this.people=[];
     const crowd = Math.min(8, sim.waiting);
     for(let i=0;i<crowd;i++){
