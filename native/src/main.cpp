@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "world.hpp"
+#include "audio.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <array>
@@ -241,55 +242,28 @@ struct TopMap {
     }
 };
 
-struct Motor {
-    bool valid=false,muted=false;
-    AudioStream stream{};
-    float p1{},p2{},noise{};
-    unsigned seed=0x518a9c3;
-    std::array<short,1024> sound{};
-    Motor() {
-        InitAudioDevice();
-        valid=IsAudioDeviceReady();
-        if(valid){SetAudioStreamBufferSizeDefault(1024);stream=LoadAudioStream(22050,16,1);valid=IsAudioStreamValid(stream);}
-    }
-    ~Motor(){if(valid)UnloadAudioStream(stream);if(IsAudioDeviceReady())CloseAudioDevice();}
-    void update(const Trip* trip,bool active) {
-        if(!valid)return;
-        if(!active||!trip||muted){if(IsAudioStreamPlaying(stream))PauseAudioStream(stream);return;}
-        if(!IsAudioStreamPlaying(stream))ResumeAudioStream(stream);
-        if(!IsAudioStreamPlaying(stream))PlayAudioStream(stream);
-        if(!IsAudioStreamProcessed(stream))return;
-        const float speed=trip->speed;
-        const float delta=2*3.14159265f/22050;
-        for(auto& pcm:sound) {
-            p1=std::fmod(p1+(34+speed*3.65f)*delta,6.2831853f);
-            p2=std::fmod(p2+(18+speed*1.3f)*delta,6.2831853f);
-            seed=1664525u*seed+1013904223u;
-            noise=std::lerp(noise,float(int(seed>>16)-32768)/32768,.14f);
-            pcm=short((std::sin(p1)*.52f+std::sin(p1*2)*.24f+std::sin(p2)*.16f+noise*(.15f+speed*.04f))*(660+speed*65));
-        }
-        UpdateAudioStream(stream,sound.data(),int(sound.size()));
-    }
-};
-
 class Game {
     const Map& map;
     UI ui;
     TopMap mapView;
     World world;
-    Motor motor;
+    GameAudio audio;
     std::array<Texture2D,3> pictures{};
     Texture2D skyTexture{};
     RenderTexture2D minimap{};
     Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
     std::unique_ptr<Trip> trip;
+    std::unique_ptr<Traffic> traffic;
     int selected=0,model=0,scroll=0;
-    bool stopList=false,assist=true;
+    bool stopList=false,assist=true,highGraphics=true;
+    int lastAnnouncement=-1, lastArrival=-1;
+    unsigned seenCrash=0;
+    Traffic::Police previousPolice=Traffic::Police::None;
     float viewDistance=1080;
     float toastTime=0,minimapTime=0;
     std::string toast;
 public:
-    Game(const Map& m,const Assets& assets):map(m),ui(assets),mapView(m),world(m,assets) {
+    Game(const Map& m,const Assets& assets):map(m),ui(assets),mapView(m),world(m,assets),audio(assets) {
         for(int i=0;i<3;i++) {
             pictures[i]=assets.texture(buses[i].photo);
             SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
@@ -303,6 +277,10 @@ public:
     void say(std::string message) {toast=std::move(message);toastTime=2.6f;}
     void go() {
         trip=std::make_unique<Trip>(map.routes[selected],buses[model],assist);screen=Screen::Trip;
+        traffic=std::make_unique<Traffic>(map,trip->route);
+        lastAnnouncement=lastArrival=-1;seenCrash=0;previousPolice=Traffic::Police::None;
+        audio.reset();
+        audio.message("@welcome");
         world.resetCamera();toastTime=0;minimapTime=0;
     }
     void select(int route) {
@@ -310,12 +288,29 @@ public:
         scroll=0;mapView.fit(selected);
     }
     void switchBus(int amount){model=(model+3+amount)%3;}
-    void returnMenu(){trip.reset();screen=Screen::Dispatch;mapView.fit(selected);}
+    void returnMenu(){audio.reset();traffic.reset();trip.reset();screen=Screen::Dispatch;mapView.fit(selected);}
+    void operateDoors() {
+        const bool wasOpen=trip->doors;
+        const std::string pending=trip->toggleDoors();
+        if(!pending.empty()){say(pending);return;}
+        toastTime=0;
+        audio.doors(trip->doors);
+        if(wasOpen)audio.message("@doors");
+        else if(lastArrival!=trip->index) {
+            lastArrival=trip->index;
+            if(trip->index+1==int(trip->route.stops.size()))audio.message("@final");
+            else if(trip->index!=0)audio.message("@arrival",trip->stop().name);
+        }
+    }
     void controls() {
         std::array<bool,512> keys{};
         while(const int key=GetKeyPressed())if(key>0&&key<int(keys.size()))keys[key]=true;
         const auto pressed=[&](int key){return keys[key];};
         if(pressed(KEY_F11))ToggleBorderlessWindowed();
+        if(pressed(KEY_F2)) {
+            highGraphics=!highGraphics;
+            if(trip)say(highGraphics?"Динамические тени включены":"Динамические тени выключены");
+        }
         if(pressed(KEY_F1)) {
             if(screen==Screen::Help)screen=prior;
             else {prior=screen;screen=Screen::Help;}
@@ -340,11 +335,12 @@ public:
         }
         if(!trip)return;
         if(pressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
-        if(pressed(KEY_E)){auto status=trip->toggleDoors();if(!status.empty())say(std::move(status));else toastTime=0;}
+        if(pressed(KEY_E))operateDoors();
         if(pressed(KEY_C))world.changeCamera();
         if(pressed(KEY_H)){assist=!assist;trip->assist=assist;say(assist?"Помощь в поворотах включена":"Ручное управление рулём");}
         if(pressed(KEY_R)&&trip->recover())say("Автобус возвращён к текущей остановке");
-        if(pressed(KEY_M)){motor.muted=!motor.muted;say(motor.muted?"Звук выключен":"Звук включён");}
+        if(pressed(KEY_M)){audio.toggleMute();say(audio.muted()?"Звук выключен":"Звук включён");}
+        if(pressed(KEY_V))audio.message("@next",trip->stop().name);
     }
     void update(float dt) {
         ui.capture();controls();
@@ -356,10 +352,27 @@ public:
                 int(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT))-int(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT)),
             };
             const int count=std::max(1,int(std::ceil(dt/.019f)));
-            for(int i=0;i<count;i++)trip->update(dt/count,input);
+            for(int i=0;i<count;i++){
+                trip->update(dt/count,input);
+                traffic->update(*trip,dt/count);
+            }
             if(trip->finished)screen=Screen::Finish;
+            const auto hit=traffic->latestCrash();
+            if(hit.id!=seenCrash) {
+                seenCrash=hit.id;
+                say(hit.traffic?"Столкновение с транспортом":"Удар о препятствие");
+            }
+            if(previousPolice!=traffic->police()) {
+                if(traffic->police()==Traffic::Police::Following)say("Патруль следует за автобусом");
+                else if(previousPolice==Traffic::Police::Following)say("Патруль завершил проверку");
+                previousPolice=traffic->police();
+            }
+            if(!trip->doors&&trip->index>0&&trip->index!=lastAnnouncement&&trip->remaining()<124&&trip->remaining()>16) {
+                lastAnnouncement=trip->index;
+                audio.message("@next",trip->stop().name);
+            }
         }
-        motor.update(trip.get(),screen==Screen::Trip);
+        audio.update(trip.get(),traffic.get(),screen==Screen::Trip);
         if(!trip){
             mapView.input(ui,stopList&&CheckCollisionPointRec(ui.mouse,{1100,195,388,565}));
             mapView.update(ui);
@@ -368,8 +381,13 @@ public:
             if(minimapTime<=0) {
                 BeginTextureMode(minimap);ClearBackground(back);
                 mapView.drawLayer(ui,{0,0,236,161},trip->position,.30f,trip->route,false,trip->position);
+                for(const auto& car:traffic->all()) {
+                    auto p=(car.position-trip->position)*.30f+Point{118,80.5f};
+                    if(p.x>2&&p.x<234&&p.z>2&&p.z<159)
+                        DrawCircleV(vec(p),car.patrol()?4.f:2.1f,car.patrol()?Color{91,168,250,255}:Color{174,184,184,255});
+                }
                 EndTextureMode();
-                minimapTime=.30f;
+                minimapTime=.27f;
             }
         }
     }
@@ -513,7 +531,15 @@ public:
         DrawLine(137,743,137,825,outline);
         ui.text("В салоне  "+std::to_string(trip->passengers)+" / "+std::to_string(trip->bus.capacity),151,747,17,white,true);
         ui.text(trip->doors?"Двери открыты":"Двери закрыты",151,774,15,muted);
-        ui.text("Перевезено  "+std::to_string(trip->transported),151,800,15,muted);
+        ui.text("Перевезено  "+std::to_string(trip->transported),151,798,15,muted);
+        if(trip->damage>.01f)ui.text("Повреждение  "+std::to_string(int(trip->damage*100+.5f))+"%",151,820,14,{236,158,91,255});
+        if(traffic->police()!=Traffic::Police::None) {
+            const Rectangle response{1203,85,374,83};
+            panel(response,alpha(back,238),{96,118,144,255},9);
+            DrawCircle(1221,108,4,traffic->police()==Traffic::Police::Following?Color{92,176,248,255}:Color{245,181,99,255});
+            ui.text(traffic->police()==Traffic::Police::EnRoute?"ПАТРУЛЬ НАПРАВЛЕН":"ПАТРУЛЬ СЛЕДУЕТ ЗА ВАМИ",1234,98,15,white,true);
+            ui.text(traffic->police()==Traffic::Police::EnRoute?"Прибытие через "+std::to_string(int(std::ceil(traffic->eta())))+" с":"Остановитесь для проверки",1220,125,17,muted);
+        }
 
         panel({1307,676,270,171},alpha(back,243),{81,99,103,255},9);
         DrawTexturePro(minimap.texture,{0,0,236,-161},{1314,683,256,156},{0,0},0,WHITE);
@@ -533,7 +559,7 @@ public:
         }
         const Rectangle doors{655,788,290,54};
         if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
-            auto message=trip->toggleDoors();if(!message.empty())say(std::move(message));else toastTime=0;
+            operateDoors();
         }
         panel({490,860,620,30},alpha(back,234),outline,6);
         ui.center(std::string("W  газ     S  тормоз     A / D  руль     H  помощь ")+(trip->assist?"вкл.":"выкл.")+"     F1  управление",800,865,15,white);
@@ -543,12 +569,12 @@ public:
         if(screen==Screen::Help){
             panel({477,169,646,562},surface,{88,107,111,255},14);
             ui.text("Управление",507,195,36,white,true);
-            const std::array<std::pair<std::string,std::string>,10> cmds{{
+            const std::array<std::pair<std::string,std::string>,12> cmds{{
                 {"Газ","W / Вверх"},{"Тормоз","S / Вниз / Пробел"},{"Руль","A / D / Стрелки"},{"Двери","E"},{"Камера","C"},
-                {"Помощь в поворотах","H"},{"Возврат к остановке","R"},{"Звук","M"},{"Полноэкранный режим","F11"},{"Пауза","Esc"},
+                {"Помощь в поворотах","H"},{"Возврат к остановке","R"},{"Звук","M"},{"Повтор объявления","V"},{"Динамические тени","F2"},{"Полноэкранный режим","F11"},{"Пауза","Esc"},
             }};
             for(std::size_t i=0;i<cmds.size();i++){
-                float y=254+i*34.f;
+                float y=254+i*29.f;
                 DrawLine(506,int(y+28),1094,int(y+28),outline);
                 ui.text(cmds[i].first,507,y,18);
                 ui.text(cmds[i].second,1092-ui.width(cmds[i].second,16,true),y+1,16,lime,true);
@@ -573,7 +599,7 @@ public:
     }
     void draw(float dt){
         BeginDrawing();ClearBackground(back);
-        if(trip){sky();world.draw(*trip,screen==Screen::Trip?dt:0,viewDistance,ui.bold);}
+        if(trip){sky();world.draw(*trip,*traffic,screen==Screen::Trip?dt:0,viewDistance,ui.bold,highGraphics);}
         ui.begin();
         if(!trip)dispatch();else hud();
         if(screen==Screen::Pause||screen==Screen::Finish||screen==Screen::Help)dialog();
@@ -599,7 +625,7 @@ int main() {
         const Map map(resources.read("novokuznetsk.nkz"));
         Game game(map,resources);
         while(!WindowShouldClose()){
-            float dt=std::min(.15f,GetFrameTime());
+            float dt=std::min(.25f,GetFrameTime());
             game.update(dt);game.draw(dt);
         }
     } catch(const std::exception& e) {

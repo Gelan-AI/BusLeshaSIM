@@ -45,27 +45,72 @@ in vec3 normal;
 in vec2 uv;
 in vec4 color;
 uniform sampler2D texture0;
+uniform sampler2D shadowMap;
+uniform mat4 sunViewProjection;
 uniform vec4 colDiffuse;
 uniform vec3 cameraPos;
+uniform vec2 finish;
 uniform float water;
 uniform float tick;
+uniform float shadows;
 out vec4 finalColor;
+const vec3 sunDirection=vec3(-.566,.786,-.249);
+float visibility(vec3 n) {
+    if(shadows<.5) return 1.;
+    vec4 projected=sunViewProjection*vec4(worldPos+n*.035,1.);
+    vec3 at=projected.xyz/projected.w*.5+.5;
+    if(any(lessThan(at,vec3(.007)))||any(greaterThan(at,vec3(.993)))) return 1.;
+    float depth=at.z-(.00048+.00165*(1.-max(0.,dot(n,sunDirection))));
+    vec2 stepSize=vec2(1.0/1024.0);
+    float lit=0.;
+    const vec2 taps[5]=vec2[](vec2(0),vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
+    for(int i=0;i<5;i++){
+        vec2 sampleDepth=texture(shadowMap,at.xy+taps[i]*stepSize).rg;
+        lit+=float(depth<=dot(sampleDepth,vec2(1.,1./255.)));
+    }
+    float edge=max(abs(at.x*2.-1.),abs(at.y*2.-1.));
+    return mix(lit*.2,1.,smoothstep(.72,.975,edge));
+}
+vec3 filmic(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){
     vec2 sampleUv=uv+vec2(.02,.012)*tick*water;
-    vec4 texel=texture(texture0,sampleUv)*colDiffuse*color;
-    vec3 n=normalize(normal);
-    float sunlight=max(dot(n,normalize(vec3(-.57,.79,-.23))),0.0);
-    float daylight=.67+sunlight*.43;
-    vec3 rgb=texel.rgb*daylight*vec3(1.035,1.019,.992);
-    if(water>.5){
-        float sparkle=sin(uv.x*12.0+uv.y*8.0+tick*.81)*sin(uv.x*6.0-uv.y*11.0+tick*.72);
-        rgb=mix(rgb,vec3(.39,.55,.63), max(0.0,sparkle)*.075);
-    }
     float d=distance(cameraPos,worldPos);
-    float haze=1.0-exp(-pow(d*.00086,1.42));
-    vec3 fog=vec3(.71,.79,.80);
-    finalColor=vec4(mix(rgb,fog,clamp(haze,0.0,.95)),texel.a);
+    vec4 texel=texture(texture0,sampleUv,clamp(d*.0032-.07,0.,.75))*colDiffuse*color;
+    vec3 n=normalize(normal);
+    vec3 v=normalize(cameraPos-worldPos);
+    vec3 h=normalize(v+sunDirection);
+    float ndl=max(dot(n,sunDirection),0.);
+    float direct=visibility(n);
+    float facing=max(.03,dot(n,v));
+    vec3 base=pow(max(texel.rgb,vec3(.001)), vec3(2.15));
+    vec3 sky=mix(vec3(.277,.292,.302),vec3(.535,.571,.639),n.y*.5+.5);
+    float sr=mix(99.,9.,finish.y);
+    float hot=pow(max(0.,dot(n,h)),sr)*finish.x*(.12+direct*.69);
+    float rim=pow(1.-facing,4.)*finish.x;
+    vec3 reflected=mix(vec3(.04,.07,.095),vec3(.37,.51,.68),smoothstep(-.25,.84,reflect(-v,n).y));
+    vec3 colorLinear=base*(sky+(direct*.99+.06)*ndl*vec3(1.,.928,.81))+reflected*(rim*.34+finish.x*.105)+hot*vec3(1.,.9,.76);
+    if(water>.5){
+        float sparkle=sin(uv.x*12.+uv.y*8.+tick*.81)*sin(uv.x*6.-uv.y*11.+tick*.72);
+        colorLinear+=vec3(.043,.079,.098)*max(0.,sparkle);
+    }
+    vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
+    float haze=1.-exp(-pow(d*.00102,1.24));
+    vec3 fog=vec3(.674,.757,.802);
+    finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
+const char* const depthVertex=R"(#version 330
+in vec3 vertexPosition;
+uniform mat4 mvp;
+void main(){gl_Position=mvp*vec4(vertexPosition,1.);}
+)";
+const char* const depthFragment=R"(#version 330
+out vec4 finalColor;
+void main(){
+    float f=clamp(gl_FragCoord.z,0.,.99999)*255.;
+    finalColor=vec4(floor(f)/255.,fract(f),0.,1.);
+}
+)";
+constexpr Vector3 Sun{-0.566f,.786f,-.249f};
 
 Color shift(Color c,float multiple) {
     auto part=[multiple](unsigned char value){return static_cast<unsigned char>(std::clamp(value*multiple,0.0f,255.0f));};
@@ -148,6 +193,105 @@ void ellipsoid(Geometry& buffer,Vector3 center,Vector3 radius,Color color,int sl
         buffer.vertex(a,n(a),{u,v},color);buffer.vertex(c,n(c),{un,vn},color);buffer.vertex(d,n(d),{u,vn},color);
     }
 }
+struct Section {float z, halfWidth, low, high, bevel;};
+void bodySweep(Geometry& out,std::initializer_list<Section> sections,Color color) {
+    auto ring=[](Section s) {
+        const float q=s.bevel,w=s.halfWidth,y0=s.low,y1=s.high,z=s.z;
+        return std::array<Vector3,8>{{{-w+q,y0,z},{w-q,y0,z},{w,y0+q,z},{w,y1-q,z},
+                                     {w-q,y1,z},{-w+q,y1,z},{-w,y1-q,z},{-w,y0+q,z}}};
+    };
+    auto first=ring(*sections.begin()),old=first;
+    for(auto at=sections.begin()+1;at!=sections.end();++at) {
+        auto next=ring(*at);
+        for(int i=0;i<8;i++){
+            int following=(i+1)%8;
+            out.quad(old[i],old[following],next[following],next[i],color,1,1);
+        }
+        old=next;
+    }
+    for(int i=1;i<7;i++){
+        out.tri(first[0],first[i+1],first[i],{.1f,.1f},{.9f,.9f},{.5f,.5f},color);
+        out.tri(old[0],old[i],old[i+1],{.1f,.1f},{.5f,.5f},{.9f,.9f},color);
+    }
+}
+enum CarPart { Shell, Windows, Details, Lamps, CarParts };
+std::array<Mesh,CarParts> makeCar(VehicleKind kind) {
+    std::array<Geometry,CarParts> car;
+    auto& paint=car[Shell];
+    auto& glass=car[Windows];
+    auto& dark=car[Details];
+    auto& light=car[Lamps];
+    const auto& spec=vehicleSpec(kind);
+    const auto len=spec.length,w=spec.width*.5f,h=spec.height;
+    const auto n=len*.5f;
+    const bool tall=kind==VehicleKind::Van||kind==VehicleKind::CityBus||kind==VehicleKind::Truck;
+    const Color black{44,47,50,255},steel{129,140,146,255},tint{178,198,219,255};
+    if(kind==VehicleKind::Motorcycle) {
+        bodySweep(paint,{{-.62f,.22f,.51f,.69f,.04f},{.02f,.37f,.55f,.91f,.08f},{.63f,.22f,.51f,.81f,.04f}},WHITE);
+        box(dark,{0,.77f,-.36f},{.42f,.09f,.69f},black);
+        for(float end:{-1.f,1.f})ellipsoid(dark,{0,.36f,end*.74f},{.113f,.357f,.357f},black,12,6);
+        box(dark,{0,1.02f,.58f},{.63f,.045f,.055f},steel);
+        box(light,{0,.77f,.817f},{.24f,.15f,.05f},{240,230,202,255});
+        box(light,{0,.7f,-.87f},{.18f,.08f,.06f},{208,45,43,255});
+        // Compact rider silhouette for a moving motorcycle.
+        ellipsoid(dark,{0,1.04f,-.05f},{.23f,.27f,.16f},{88,103,116,255},10,6);
+        ellipsoid(dark,{0,1.40f,.13f},{.128f,.15f,.133f},{47,53,58,255},12,6);
+    } else {
+        const float belt=tall?(kind==VehicleKind::CityBus?1.47f:1.55f):h*.60f;
+        bodySweep(paint,{{-n,.90f*w,.40f,belt*.92f,.063f},{-n+.28f,w,.31f,belt,.105f},
+                         {n-.32f,w,.31f,belt*.95f,.115f},{n,w*.86f,.40f,belt*.85f,.075f}},WHITE);
+        const float rear=tall?-n+.09f:kind==VehicleKind::Hatchback?-n+.34f:-n+.7f;
+        const float front=tall?n-.10f:n*.53f;
+        const float roofRear=tall?rear+.18f:rear+.61f;
+        const float roofFront=tall?front-.27f:front-.52f;
+        const float width=w*(tall?.91f:.81f);
+        if(kind==VehicleKind::Truck) {
+            box(paint,{0,1.99f,-1.23f},{w*1.98f,2.52f,len*.60f},WHITE);
+            bodySweep(glass,{{n-2.36f,width,1.36f,2.56f,.079f},{n-.22f,width,1.36f,2.56f,.08f}},tint);
+            box(paint,{0,2.65f,n-1.30f},{w*1.89f,.15f,2.24f},WHITE);
+            for(float side:{-1.f,1.f})for(int i=0;i<8;i++)
+                box(dark,{side*(w*.993f),1.99f,-3.45f+i*.54f},{.021f,2.24f,.032f},{124,130,134,255});
+        } else {
+            bodySweep(glass,{{rear,width*.97f,belt-.02f,belt+.10f,.039f},
+                             {roofRear,width,belt-.03f,h-.10f,.049f},
+                             {roofFront,width,belt-.03f,h-.10f,.048f},
+                             {front,width*.97f,belt-.041f,belt+.09f,.04f}},tint);
+            bodySweep(paint,{{roofRear-.06f,width,h-.14f,h-.04f,.035f},
+                             {roofRear+.16f,width,h-.14f,h,.04f},
+                             {roofFront-.17f,width,h-.14f,h,.04f},
+                             {roofFront+.06f,width,h-.14f,h-.045f,.036f}},WHITE);
+            for(float side:{-1.f,1.f})for(int i=0;i<(tall?5:2);i++)
+                box(dark,{side*(width+.009f),(h+belt)*.5f,(roofRear+roofFront)*.5f+(i-(tall?2:.5f))*(roofFront-roofRear)/(tall?5:3)},
+                    {.035f,(h-belt)*.7f,.043f},black);
+            if(kind==VehicleKind::Van) {
+                box(paint,{0,(h+belt)*.5f,-len*.24f},{w*1.92f,h-belt-.14f,len*.45f},WHITE);
+            }
+        }
+        const float tire=tall?.42f:.315f;
+        for(float side:{-1.f,1.f}) {
+            for(float end:{-1.f,1.f}) {
+                const Vector3 axle{side*(w-.087f),tire,end*n*(tall?.59f:.61f)};
+                ellipsoid(dark,axle,{tall?.168f:.125f,tire,tire},black,14,7);
+                ellipsoid(dark,{side*(w+(tall?.059f:.031f)),tire,axle.z},{.021f,tire*.59f,tire*.59f},steel,12,6);
+                if(kind==VehicleKind::Truck&&end<0)
+                    ellipsoid(dark,{axle.x,axle.y,axle.z-.94f},{.16f,tire,tire},black,12,6);
+            }
+            box(dark,{side*w*.99f,.665f,n-.052f},{.105f, .20f,.062f},black);
+            box(light,{side*w*.721f,.685f,n+.012f},{w*.334f,.105f,.068f},{255,244,208,255});
+            box(light,{side*w*.752f,.683f,-n-.013f},{w*.31f,.118f,.074f},{209,43,33,255});
+            box(dark,{side*(width+.093f),belt+.12f,front-.13f},{.19f,.071f,.145f},black);
+            box(dark,{side*(w+.008f),belt*.84f,-.19f},{.023f,.034f,.15f},steel);
+            if(kind==VehicleKind::Patrol)box(dark,{side*(w-.012f),belt*.82f,0},{.032f,.13f,len*.65f},{40,84,157,255});
+        }
+        box(dark,{0,.52f,n+.013f},{w*1.02f,.144f,.058f},black);
+        box(light,{0,.45f,-n-.056f},{.31f,.083f,.043f},{228,228,208,255});
+        if(kind==VehicleKind::Patrol)box(dark,{0,h+.046f,.06f},{.89f,.086f,.21f},{55,61,67,255});
+    }
+    std::array<Mesh,CarParts> result{};
+    for(int i=0;i<CarParts;i++)result[i]=car[i].upload();
+    return result;
+}
+
 bool inside(Point p,const std::vector<Point>& points) {
     bool found=false;
     for(std::size_t i=0,j=points.size()-1;i<points.size();j=i++){
@@ -231,13 +375,20 @@ struct ChunkMesh {
 
 struct World::Data {
     const Map& map;
-    Shader shader{};
+    Shader shader{},depth{};
+    Material caster{};
+    RenderTexture2D shadow{};
+    Matrix lightProjection{};
+    Point previousShadow{1e6f,1e6f};
+    int shadowsUniform{},lightUniform{},finishUniform{},currentFinish=-1;
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
     int cameraUniform{},waterUniform{},timeUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
-    Mesh cube{},wheel{},hub{},personHead{},signBoard{};
+    Mesh cube{},roundCube{},wheel{},hub{},personHead{},signBoard{},shadowPlane{};
+    Texture2D contactShadow{};
+    std::array<std::array<Mesh,CarParts>,8> carShapes{};
     Texture2D stopTexture{};
     std::string paintedStop;
     Camera3D camera{};
@@ -253,10 +404,20 @@ struct World::Data {
         cameraUniform=GetShaderLocation(shader,"cameraPos");
         waterUniform=GetShaderLocation(shader,"water");
         timeUniform=GetShaderLocation(shader,"tick");
+        shadowsUniform=GetShaderLocation(shader,"shadows");
+        lightUniform=GetShaderLocation(shader,"sunViewProjection");
+        finishUniform=GetShaderLocation(shader,"finish");
         shader.locs[SHADER_LOC_MATRIX_MODEL]=GetShaderLocation(shader,"matModel");
         shader.locs[SHADER_LOC_MATRIX_NORMAL]=GetShaderLocation(shader,"matNormal");
+        shader.locs[SHADER_LOC_MAP_EMISSION]=GetShaderLocation(shader,"shadowMap");
+        depth=LoadShaderFromMemory(depthVertex,depthFragment);
+        caster=LoadMaterialDefault();caster.shader=depth;
+        shadow=LoadRenderTexture(1024,1024);
+        SetTextureFilter(shadow.texture,TEXTURE_FILTER_POINT);
+        SetTextureWrap(shadow.texture,TEXTURE_WRAP_CLAMP);
         for(int i=0;i<SurfaceCount;i++) {
             surface[i]=LoadMaterialDefault();surface[i].shader=shader;
+            SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
             if(i==Plain)continue;
             textures[i]=root.texture(std::string(materials[i])+".jpg");
             if(!textures[i].id)continue;
@@ -265,6 +426,14 @@ struct World::Data {
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
         }
         Geometry unitCube;box(unitCube,{0,0,0},{1,1,1},WHITE);cube=unitCube.upload();
+        Geometry rounded;
+        bodySweep(rounded,{{-.5f,.460f,-.46f,.46f,.033f},{-.46f,.5f,-.50f,.50f,.045f},{.46f,.5f,-.50f,.50f,.045f},{.5f,.46f,-.46f,.46f,.033f}},WHITE);
+        roundCube=rounded.upload();
+        for(std::size_t i=0;i<carShapes.size();i++)carShapes[i]=makeCar(static_cast<VehicleKind>(i));
+        shadowPlane=GenMeshPlane(1,1,1,1);
+        auto soft=GenImageGradientRadial(96,96,.19f,{25,32,38,151},{25,32,38,0});
+        contactShadow=LoadTextureFromImage(soft);UnloadImage(soft);
+        SetTextureFilter(contactShadow,TEXTURE_FILTER_BILINEAR);
         wheel=GenMeshCylinder(.47f,.33f,26);
         hub=GenMeshCylinder(.269f,.351f,20);
         personHead=GenMeshSphere(.124f,10,9);
@@ -297,7 +466,10 @@ struct World::Data {
         for(auto& texture:textures)if(texture.id)UnloadTexture(texture);
         UnloadMesh(cube);UnloadMesh(wheel);UnloadMesh(hub);UnloadMesh(personHead);
         UnloadMesh(signBoard);
+        UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);
+        for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         if(stopTexture.id)UnloadTexture(stopTexture);
+        UnloadRenderTexture(shadow);MemFree(caster.maps);UnloadShader(depth);
         UnloadShader(shader);
     }
     float height(Point p)const{
@@ -537,11 +709,77 @@ struct World::Data {
         entryWarmup=false;
     }
     void object(Mesh mesh,Surface mat,Vector3 position,Vector3 scale,Color color,float yRotation=0,Matrix rotation=MatrixIdentity()) {
+        if(!mesh.vertexCount)return;
+        finish(mat);
         auto& m=surface[mat];
         auto transform=MatrixMultiply(MatrixMultiply(MatrixMultiply(MatrixScale(scale.x,scale.y,scale.z),rotation),MatrixRotateY(yRotation)),MatrixTranslate(position.x,position.y,position.z));
         m.maps[MATERIAL_MAP_DIFFUSE].color=color;
         DrawMesh(mesh,m,transform);
         m.maps[MATERIAL_MAP_DIFFUSE].color=WHITE;
+    }
+    void finish(Surface material) {
+        if(currentFinish==material)return;
+        currentFinish=material;
+        Vector2 value{.027f,.91f};
+        if(material==Glass)value={.75f,.15f};
+        else if(material==PaintBlue||material==PaintIvory)value={.31f,.29f};
+        else if(material==Asphalt)value={.085f,.81f};
+        else if(material==Water)value={.55f,.34f};
+        else if(material==Roof)value={.15f,.58f};
+        SetShaderValue(shader,finishUniform,&value,SHADER_UNIFORM_VEC2);
+    }
+    void drawShadow(Point center) {
+        Camera3D sun{};
+        const auto target=v3(center,height(center)+4.0f);
+        sun.position=Vector3Add(target,Vector3Scale(Sun,115.f));
+        sun.target=target;sun.up={0,1,0};sun.fovy=148;sun.projection=CAMERA_ORTHOGRAPHIC;
+        BeginTextureMode(shadow);
+        ClearBackground(WHITE);
+        BeginMode3D(sun);
+        lightProjection=MatrixMultiply(rlGetMatrixModelview(),rlGetMatrixProjection());
+        rlDisableBackfaceCulling();
+        for(const auto& [key,chunk]:chunks) {
+            const auto offset=Point{(chunk.x+.5f)*tileSize,(chunk.z+.5f)*tileSize}-center;
+            if(length(offset)>250)continue;
+            for(Surface s:{Panel,Plaster,Brickwall,Office,Roof,Brick,RoofDark,Leaves}) {
+                if(chunk.meshes[s].vertexCount)DrawMesh(chunk.meshes[s],caster,MatrixIdentity());
+            }
+        }
+        rlEnableBackfaceCulling();
+        EndMode3D();
+        EndTextureMode();
+        previousShadow=center;
+    }
+    void groundShadow(Point center,float floor,float width,float length,float yaw,float intensity=1) {
+        auto& diffuse=surface[Plain].maps[MATERIAL_MAP_DIFFUSE];
+        const auto old=diffuse.texture;
+        diffuse.texture=contactShadow;
+        object(shadowPlane,Plain,v3(center,floor+.045f),{width,1,length},{255,255,255,static_cast<unsigned char>(std::clamp(int(217*intensity),0,255))},yaw);
+        diffuse.texture=old;
+    }
+    void vehicle(const Vehicle& traffic) {
+        const auto& spec=vehicleSpec(traffic.kind);
+        const float y=drivingY(traffic.position);
+        groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
+        const auto& parts=carShapes[std::size_t(traffic.kind)];
+        const auto origin=v3(traffic.position,y);
+        const auto roll=MatrixRotateZ(std::clamp(traffic.spinVelocity*.030f,-.14f,.14f));
+        object(parts[Shell],PaintIvory,origin,{1,1,1},shift(traffic.paint,1-.36f*traffic.damage),traffic.yaw,roll);
+        object(parts[Windows],Glass,origin,{1,1,1},WHITE,traffic.yaw,roll);
+        object(parts[Details],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
+        object(parts[Lamps],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
+        const Point forward{std::sin(traffic.yaw),std::cos(traffic.yaw)}, right=rightOf(forward);
+        if(traffic.braking)for(float side:{-1.f,1.f}) {
+            auto lamp=traffic.position-forward*(spec.length*.5f+.027f)+right*(side*spec.width*.37f);
+            block(v3(lamp,y+.696f),{.16f,.068f,.067f},{252,54,30,255},Plain,traffic.yaw);
+        }
+        if(traffic.patrol())for(int i=0;i<2;i++) {
+            const bool pulse=int(frameTime*8)%2==i;
+            const Color tint=i==0?(pulse?Color{60,179,255,255}:Color{31,64,127,255}):
+                                  (pulse?Color{255,54,41,255}:Color{98,25,24,255});
+            const auto p=traffic.position+right*(i==0?-.24f:.24f);
+            block(v3(p,y+spec.height+.104f),{.34f,.09f,.19f},tint,Plain,traffic.yaw);
+        }
     }
     void block(Vector3 pos,Vector3 size,Color col,Surface mat=Plain,float yaw=0) {object(cube,mat,pos,size,col,yaw);}
     void paintSign(const Stop& stop,Font font) {
@@ -557,6 +795,69 @@ struct World::Data {
         UnloadImage(board);
         GenTextureMipmaps(&stopTexture);
         SetTextureFilter(stopTexture,TEXTURE_FILTER_TRILINEAR);
+    }
+    void pedestrian(Point point,float yaw,int style,float step) {
+        struct Wardrobe {
+            Color jacket,pants,skin,hair,accent;
+            float stature,width;
+        };
+        static constexpr Wardrobe outfits[]={
+            {{179,108,49,255},{75,80,86,255},{193,145,115,255},{78,54,30,255},{249,173,39,255},1.06f,.94f},
+            {{101,128,81,255},{78,70,62,255},{212,171,139,255},{105,72,48,255},{176,198,101,255},.95f,1.04f},
+            {{91,99,141,255},{54,66,79,255},{147,96,72,255},{50,37,29,255},{213,83,115,255},1.12f,1.05f},
+            {{195,124,145,255},{58,70,75,255},{218,174,151,255},{95,48,44,255},{244,211,197,255},.84f,.86f},
+            {{63,121,147,255},{59,65,66,255},{203,153,119,255},{63,52,42,255},{218,223,227,255},1.03f,1.03f},
+            {{155,87,63,255},{75,78,64,255},{213,171,142,255},{131,114,94,255},{244,196,62,255},.91f,1.12f},
+            {{196,186,149,255},{67,86,103,255},{181,123,89,255},{49,39,37,255},{211,75,43,255},1.1f,1.03f},
+            {{74,91,117,255},{52,60,78,255},{224,182,147,255},{113,82,41,255},{141,201,178,255},1.00f,.92f},
+            {{125,82,131,255},{100,106,108,255},{196,149,116,255},{66,57,51,255},{248,201,102,255},.98f,1.11f},
+            {{86,132,108,255},{70,71,81,255},{165,112,87,255},{43,34,32,255},{71,105,73,255},1.08f,1.09f},
+        };
+        style=std::abs(style)%int(std::size(outfits));
+        const auto& o=outfits[style];const auto s=o.stature,w=o.width;
+        const Point f{std::sin(yaw),std::cos(yaw)},r{std::cos(yaw),-std::sin(yaw)};
+        const float y=height(point)+.045f;
+        const float move=step==0?0:std::sin(step)*.145f;
+        const float breathing=std::sin(frameTime*1.6f+style*.72f)*.011f;
+        auto at=[&](float x,float a,float z){return v3(point+r*(x*w)+f*z,y+a*s);};
+        auto piece=[&](float x,float a,float z,Vector3 size,Color c){block(at(x,a,z),size,c,Plain,yaw);};
+        auto soft=[&](float x,float a,float z,Vector3 size,Color c){
+            object(personHead,Plain,at(x,a,z),size,c,yaw);
+        };
+        object(roundCube,PaintIvory,at(0,1.16f+breathing,0),{.392f*w,.52f*s,.258f},o.jacket,yaw);
+        piece(0,1.45f,.008f,{.127f,.135f*s,.109f},o.skin);
+        soft(0,1.594f+breathing,.015f,{.90f,1.09f*s,.89f},o.skin);
+        soft(0,1.657f+breathing,-.023f,{1.f,.82f*s,.93f},o.hair);
+        piece(.005f,1.582f+breathing,.128f,{.045f,.055f,.036f},o.skin);
+        piece(0,1.347f,.132f,{.29f*w,.045f*s,.026f},shift(o.accent,.74f));
+        for(float side:{-1.f,1.f}) {
+            const float bounce=side*move;
+            object(roundCube,Plain,at(side*.094f,.52f,bounce),{.146f*w,.70f*s,.148f},o.pants,yaw,MatrixRotateX(bounce*1.44f));
+            object(roundCube,Plain,at(side*.244f,1.144f,-bounce*.72f),{.129f*w,.46f*s,.127f},o.jacket,yaw,MatrixRotateX(-bounce*1.52f));
+            soft(side*.244f,.886f,-bounce,{.44f,.56f,.44f},o.skin);
+            piece(side*.102f,.087f,bounce*1.8f+.054f,{.156f,.13f,.238f},{50,53,53,255});
+        }
+        if(style==0||style==5||style==7){
+            piece(0,1.15f,-.163f,{.32f,.326f*s,.156f},o.accent);
+            piece(0,1.2f,-.252f,{.24f,.171f,.028f},shift(o.accent,.76f));
+        }
+        if(style==1||style==4||style==9) {
+            soft(0,1.705f,.003f,{1.14f,.57f,1.08f},o.accent);
+            if(style==9)for(float side:{-1.f,1.f})
+                soft(side*.086f,1.756f,.041f,{.39f,.50f,.40f},{124,177,70,255});
+            else piece(0,1.658f,.096f,{.25f,.025f,.14f},o.accent);
+        }
+        if(style==2||style==7)for(float side:{-1.f,1.f}) {
+            piece(side*.111f,1.601f,.018f,{.047f,.102f,.071f},o.accent);
+        }
+        if(style==3) {
+            piece(0,1.466f,.067f,{.236f,.096f,.136f},o.accent);
+            piece(.067f,1.366f,.137f,{.09f,.166f,.022f},o.accent);
+        }
+        if(style==6||style==8) {
+            piece(.271f,.731f,.028f,{.285f,.338f,.132f},o.accent);
+            piece(.271f,.915f,.028f,{.145f,.031f,.07f},shift(o.accent,.71f));
+        }
     }
     void canopy(const Trip& trip) {
         auto& s=trip.stop();
@@ -589,16 +890,18 @@ struct World::Data {
         surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=original;
         const int total=std::min(10,trip.queued());
         const int count=trip.ready?0:trip.exchanging?std::min(total,int(std::ceil(total*float(trip.remainingOn)/std::max(1,trip.totalOn)))):total;
-        static constexpr Color coats[]={{77,96,115,255},{113,71,58,255},{89,114,77,255},{71,76,81,255},{115,103,87,255},{69,85,79,255}};
         for(int i=0;i<count;i++) {
-            float drift=trip.exchanging&&trip.remainingOff==0 && i==count-1?std::max(0.0f,.38f-trip.exchangeTimer)*2.5f:0;
-            float z=-4.15f+i*.91f,x=-.48f+float(i%2)*.31f-drift;
-            part(x,1.17f,z,{.39f,.66f,.34f},coats[i%6],PaintIvory);
-            part(x-.088f,.54f,z,{.142f,.81f,.15f},{56,63,70,255});
-            part(x+.088f,.54f,z,{.142f,.81f,.15f},{56,63,70,255});
-            part(x-.088f,.127f,z-.035f,{.151f,.13f,.215f},{45,45,43,255});
-            part(x+.088f,.127f,z-.035f,{.151f,.13f,.215f},{45,45,43,255});
-            object(personHead,Plain,p(x,1.65f,z),{1.0f,1.13f,1.0f},{205,162,136,255});
+            const bool walking=trip.exchanging&&trip.remainingOff==0&&i==count-1;
+            const float stride=walking?std::clamp((.40f-trip.exchangeTimer)*2.5f,0.f,1.f):0.f;
+            const float z=-4.15f+i*.91f,x=-.48f+float(i%2)*.31f-stride*2.35f;
+            pedestrian(platform+r*x+forward*z,yaw+1.57f,i+trip.index*11,walking?frameTime*9:0);
+        }
+        if(trip.exchanging&&trip.totalOff>trip.remainingOff) {
+            for(int i=0;i<std::min(3,trip.totalOff-trip.remainingOff);i++) {
+                const float remaining=std::clamp(trip.exchangeTimer*2.9f,0.f,1.f);
+                const auto p0=platform-r*(2.5f+remaining*1.35f-i*.5f)+forward*(3.25f+i*1.16f);
+                pedestrian(p0,yaw-1.6f,trip.index*19+i+4,frameTime*9+i);
+            }
         }
         for(float side:{-1.f,1.f})for(float along:{-3.8f,3.8f}){
             Point q=s.road+r*1.75f+forward*along+r*side*1.65f;
@@ -609,7 +912,7 @@ struct World::Data {
         const Point f{std::sin(trip.yaw),std::cos(trip.yaw)};
         const Point r=rightOf(f);
         const float length=trip.bus.length, nose=length*.5f;
-        const Color paint=trip.bus.paint,roof=trip.bus.roof,accent=trip.bus.accent;
+        const Color paint=shift(trip.bus.paint,1-.285f*trip.damage),roof=trip.bus.roof,accent=trip.bus.accent;
         const Color frame{39,48,54,255},silver{155,160,159,255},rubber{34,35,34,255}, glass{145,166,183,255};
         auto p=[&](float x,float h,float z){return v3(trip.position+r*x+f*z,y+h);};
         auto part=[&](float x,float h,float z,Vector3 size,Color col,Surface mat=Plain,float rotation=0) {
@@ -617,10 +920,10 @@ struct World::Data {
         };
         Surface metal=paint.b>paint.r+30?PaintBlue:PaintIvory;
         part(0,.69f,0,{2.37f,.50f,length-.41f},frame);
-        part(0,1.03f,0,{2.485f,.77f,length-.13f},paint,metal);
+        object(roundCube,metal,p(0,1.03f,0),{2.485f,.83f,length-.09f},paint,trip.yaw);
         part(0,1.48f,0,{2.53f,.21f,length-.15f},accent,PaintIvory);
-        part(0,2.14f,0,{2.46f,1.18f,length-.24f},frame,PaintIvory);
-        part(0,2.825f,0,{2.49f,.255f,length-.25f},roof,PaintIvory);
+        object(roundCube,PaintIvory,p(0,2.14f,0),{2.47f,1.18f,length-.21f},frame,trip.yaw);
+        object(roundCube,PaintIvory,p(0,2.825f,0),{2.49f,.27f,length-.21f},roof,trip.yaw);
         part(0,2.986f,-1.2f,{1.75f,.15f,length*.48f},roof,PaintIvory);
         part(0,3.115f,-1.19f,{1.37f,.132f,length*.375f},{149,156,163,255},Roof);
         for(int i=0;i<7;i++)part(0,3.182f,-2.62f+i*.16f,{1.1f,.011f,.027f},frame);
@@ -684,23 +987,33 @@ struct World::Data {
                 if(dotmap[3*y0+x0]=='1')part(x+.04f*x0,2.648f-.033f*y0,digitZ,{.028f,.029f,.017f},orange);
             }
         }
-        Point shadow=trip.position+Point{1.313f,.52f};
-        block(v3(shadow,y-.13f),{3.10f,.029f,length+.4f},{33,37,31,83},Plain,trip.yaw);
+        if(trip.damage>.03f)for(int mark=0;mark<std::min(11,int(trip.damage*19));mark++) {
+            const auto symbol=seed({float(mark)+2.f,trip.bus.length});
+            const float side=mark%2==0?1.f:-1.f;
+            part(side*1.252f,.91f+random(symbol)*.45f,-nose*.82f+random(symbol+71)*length*.77f,
+                 {.027f,.016f+random(symbol+94)*.025f,.27f+random(symbol+15)*.59f},shift(paint,.44f),Plain);
+        }
+        groundShadow(trip.position+Point{.42f,.27f},y-.08f,3.8f,length*1.13f,trip.yaw,1.f);
     }
 };
 
 World::World(const Map& map,const Assets& assets):data(std::make_unique<Data>(map,assets)) {}
 World::~World()=default;
 bool World::cockpit()const{return data->cameraMode==1;}
-void World::changeCamera(){data->cameraMode=(data->cameraMode+1)%3;data->snapCamera=true;}
-void World::resetCamera(){data->cameraMode=0;data->snapCamera=true;data->entryWarmup=true;}
-void World::draw(const Trip& trip,float dt,float viewDistance,Font signFont) {
+void World::changeCamera(){data->cameraMode=(data->cameraMode+1)%4;data->snapCamera=true;}
+void World::resetCamera(){data->cameraMode=0;data->snapCamera=true;data->entryWarmup=true;data->previousShadow={1e6f,1e6f};}
+void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality) {
     auto& d=*data;
     d.frameTime+=dt;
     d.cachedTire+=trip.speed*dt/.445f;
     const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
     const Point right=rightOf(forward);
     d.stream(trip.position,forward,viewDistance);
+    const auto shadowCenter=trip.position+forward*20;
+    if(highQuality&&length(d.previousShadow-shadowCenter)>6)d.drawShadow(shadowCenter);
+    const float shadowFlag=highQuality?1.f:0.f;
+    SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
+    SetShaderValueMatrix(d.shader,d.lightUniform,d.lightProjection);
     const bool stopVisible=length(trip.stop().road-trip.position)<105;
     if(stopVisible)d.paintSign(trip.stop(),signFont);
     float floor=d.drivingY(trip.position);
@@ -715,7 +1028,13 @@ void World::draw(const Trip& trip,float dt,float viewDistance,Font signFont) {
     } else if(d.cameraMode==2) {
         eye=v3(p-forward*24-right*3,d.driveHeight+41);
         look=v3(p+forward*16,d.driveHeight+1);
+    } else if(d.cameraMode==3) {
+        const auto subject=stopVisible&&trip.speed<2.8f?trip.stop().road+right*4.3f:p;
+        eye=v3(subject-forward*8.6f-right*7.2f,d.driveHeight+3.45f);
+        look=v3(subject+forward*2.15f+right*1.6f,d.driveHeight+1.50f);
     }
+    eye.y+=std::sin(d.frameTime*43.f)*trip.shake*.30f;
+    eye.x+=std::sin(d.frameTime*33.f)*trip.shake*.17f;
     const float lerp=d.snapCamera?1.f:1-std::exp(-dt*(d.cameraMode==1?14:7.2f));
     d.camera.position=Vector3Lerp(d.camera.position,eye,lerp);
     d.camera.target=Vector3Lerp(d.camera.target,look,lerp);
@@ -726,6 +1045,7 @@ void World::draw(const Trip& trip,float dt,float viewDistance,Font signFont) {
     BeginMode3D(d.camera);
     rlDisableBackfaceCulling();
     for(int i=0;i<SurfaceCount;i++) {
+        d.finish(static_cast<Surface>(i));
         const float water=i==Water?1.f:0.f;
         SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
         for(auto& [key,chunk]:d.chunks) {
@@ -737,6 +1057,7 @@ void World::draw(const Trip& trip,float dt,float viewDistance,Font signFont) {
     }
     const float still=0;
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
+    for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))d.vehicle(car);
     if(stopVisible)d.canopy(trip);
     if(d.cameraMode!=1)d.bus(trip,d.driveHeight);
     rlEnableBackfaceCulling();

@@ -16,3 +16,4 @@ The land elevation in the simulated area is derived primarily from SRTM.
 SRTM courtesy of NASA, NGA and USGS.
 
 Building textures, sky and vehicle menu illustrations are generated game assets.
+The Russian public-address recordings are generated in Sound using a fictional announcer voice.

@@ -137,7 +137,9 @@ const Bus buses[3] = {
     {"ПАЗ «Вектор NEXT»","Автобус среднего класса","paz.jpg",8.8f,73,1.88f,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
 };
 
-Trip::Trip(const Route& r,const Bus& b,bool assistMode):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),assist(assistMode) {}
+Trip::Trip(const Route& r,const Bus& b,bool assistMode):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),assist(assistMode) {
+    position=position+rightOf({std::sin(yaw),std::cos(yaw)})*1.8f;
+}
 const Stop& Trip::stop() const { return route.stops[index]; }
 float Trip::remaining() const { return stop().at-progress; }
 bool Trip::atStop() const { return std::abs(remaining())<16 && length(position-stop().road)<22 && speed<.55f; }
@@ -167,13 +169,25 @@ std::string Trip::toggleDoors() {
 bool Trip::recover() {
     if(doors||finished)return false;
     progress=std::max(0.0f,stop().at-11);
-    position=route.point(progress);yaw=route.heading(progress);
-    speed=lane=0;missed=false;
+    yaw=route.heading(progress);
+    position=route.point(progress)+rightOf({std::sin(yaw),std::cos(yaw)})*1.8f;
+    speed=lane=collisionYaw=shake=0;slideVelocity=collisionOffset={};missed=false;
     return true;
+}
+void Trip::applyContact(Point correction,Point deltaV,float spin) {
+    const Point forward{std::sin(yaw),std::cos(yaw)};
+    const auto along=dot(forward,deltaV);
+    if(!doors&&!parked) speed=std::max(0.f,speed+along);
+    else speed=0;
+    position=position+correction;
+    collisionOffset=collisionOffset+correction;
+    slideVelocity=slideVelocity+(deltaV-forward*along);
+    collisionYaw=std::clamp(collisionYaw+spin*.18f,-.5f,.5f);
 }
 void Trip::update(float dt,Inputs input) {
     if(finished)return;
     elapsed+=dt;
+    shake*=std::exp(-dt*3.1f);
     doorAnimation=std::clamp(doorAnimation+(doors?dt:-dt)*2.1f,0.0f,1.0f);
     if(exchanging) {
         exchangeTimer-=dt;
@@ -184,18 +198,23 @@ void Trip::update(float dt,Inputs input) {
         }
     }
     if(doors||parked)return;
-    speed=std::clamp(speed+((input.gas?bus.engine:0.f)-(input.brake?4.1f:0.f)-.16f-speed*.024f)*dt,0.0f,bus.topSpeed/3.6f);
-    if(speed<.035f)return;
+    slideVelocity=slideVelocity*std::exp(-dt*2.7f);
+    collisionYaw*=std::exp(-dt*1.7f);
+    const auto drift=slideVelocity*dt;
+    speed=std::clamp(speed+((input.gas?bus.engine*(1-.42f*damage):0.f)-(input.brake?4.1f:0.f)-.16f-speed*.024f)*dt,0.0f,bus.topSpeed*(1-.42f*damage)/3.6f);
+    if(speed<.035f&&length(slideVelocity)<.035f)return;
     if(assist) {
         progress=std::min(route.distances.back(),progress+speed*dt);
         if(progress>=route.distances.back())speed=0;
         const float target=route.heading(progress);
-        yaw+=angleDiff(yaw,target)*(1-std::exp(-dt*(2.5f+speed*.4f)));
+        yaw+=angleDiff(yaw,target+collisionYaw)*(1-std::exp(-dt*(2.5f+speed*.4f)));
         lane=std::clamp(lane-input.steer*dt*1.65f,-2.35f,2.35f)*std::exp(-dt*.43f);
-        position=route.point(progress)+rightOf({std::sin(target),std::cos(target)})*(1.8f+lane);
+        collisionOffset=(collisionOffset+drift)*std::exp(-dt*.89f);
+        if(length(collisionOffset)>5.f)collisionOffset=unit(collisionOffset)*5.f;
+        position=route.point(progress)+rightOf({std::sin(target),std::cos(target)})*(1.8f+lane)+collisionOffset;
     } else {
-        yaw+=input.steer*std::min(.89f,.13f*speed)*dt;
-        position=position+Point{std::sin(yaw),std::cos(yaw)}*(speed*dt);
+        yaw+=(input.steer*std::min(.89f,.13f*speed)+collisionYaw)*dt;
+        position=position+Point{std::sin(yaw),std::cos(yaw)}*(speed*dt)+drift;
         progress=route.nearest(position,progress,40);
         const Point center=route.point(progress);
         if(length(center-position)>8.8f) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "game.hpp"
 #include "assets.hpp"
+#include "traffic.hpp"
 #include <memory>
 
 class World {
@@ -13,5 +14,5 @@ public:
     bool cockpit() const;
     void changeCamera();
     void resetCamera();
-    void draw(const Trip& trip,float dt,float viewDistance,Font signFont);
+    void draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality);
 };

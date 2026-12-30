@@ -79,6 +79,8 @@ public:
     const Bus& bus;
     Point position{};
     float yaw{}, speed{}, progress{}, elapsed{}, lane{}, doorAnimation{};
+    float damage{},shake{},collisionYaw{};
+    Point slideVelocity{},collisionOffset{};
     int index{}, passengers{}, transported{}, boarded{};
     bool doors{}, ready{}, parked{true}, finished{}, assist{true}, missed{};
     int remainingOff{},remainingOn{}, totalOff{},totalOn{};
@@ -93,4 +95,5 @@ public:
     int alightCount() const;
     std::string toggleDoors();
     bool recover();
+    void applyContact(Point correction,Point deltaV,float spin);
 };
