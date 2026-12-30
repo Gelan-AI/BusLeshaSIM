@@ -350,12 +350,14 @@ export class World {
     this.stopVisual = new T.Group();
     this.scene.add(this.stopVisual);
     this.shownStop = -1;
+    this.lastRender = null;
     this.resize = new ResizeObserver(() => {
       const {clientWidth:w,clientHeight:h} = target;
       if (!w || !h) return;
       this.camera.aspect = w/h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w,h,false);
+      this.lastRender = null;
     });
     this.resize.observe(target);
   }
@@ -376,6 +378,7 @@ export class World {
     }
     pending.sort(([x,z],[a,b]) => Math.hypot(x-centerX,z-centerZ)-Math.hypot(a-centerX,b-centerZ));
     for (const [x,z] of pending.slice(0,this.smooth ? 1 : 4)) this.addChunk(x,z);
+    return pending.length > 0;
   }
 
   addChunk(x,z) {
@@ -488,15 +491,22 @@ export class World {
   }
 
   sync(sim,dt) {
-    this.updateChunks(sim.x,sim.z);
+    const expanded = this.updateChunks(sim.x,sim.z);
     const vehicle=this.vehicle;
+    const visiblePeople = sim.reached ? 0 : sim.exchange
+      ? Math.ceil(sim.exchange.on / Math.max(1,sim.exchange.totalOn) * Math.min(8,sim.waiting))
+      : Math.min(8,sim.waiting);
+    const visual = [sim.x, sim.z, sim.heading, sim.stopIndex, visiblePeople, this.cameraMode, sim.doorOpen];
+    const settlingDoor = Math.abs(Number(sim.doorOpen) - vehicle.door) > .003;
+    if (!expanded && !settlingDoor && this.lastRender && this.camera.position.distanceToSquared(this.lastEye) < .001
+        && this.look.distanceToSquared(this.lastLook) < .001 && visual.every((value,i)=>value===this.lastRender[i])) return;
     vehicle.mesh.position.set(sim.x,0,sim.z);
     vehicle.mesh.rotation.y=sim.heading;
     vehicle.door += ((sim.doorOpen?1:0)-vehicle.door)*Math.min(1,dt*6.5);
     vehicle.doors.forEach(([door,wing])=>door.rotation.y=wing*vehicle.door*1.35);
     vehicle.red.emissiveIntensity = sim.speed < .6 ? 1.1 : .28;
     this.placeStop(sim);
-    this.people.forEach((person,i)=>person.visible=!sim.reached && (!sim.exchange || i<Math.ceil((sim.exchange.on/Math.max(1,sim.exchange.totalOn))*this.people.length)));
+    this.people.forEach((person,i)=>person.visible=i<visiblePeople);
 
     const fwd=new T.Vector3(Math.sin(sim.heading),0,Math.cos(sim.heading));
     const side=new T.Vector3(fwd.z,0,-fwd.x);
@@ -523,6 +533,9 @@ export class World {
     this.camera.lookAt(this.look);
     this.smooth=true;
     this.renderer.render(this.scene,this.camera);
+    this.lastRender=visual;
+    this.lastEye=eye;
+    this.lastLook=look;
   }
 
   dispose() {

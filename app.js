@@ -313,7 +313,7 @@ window.addEventListener('keydown',event=>{
   keys.add(event.code);
   if(event.repeat) return;
   switch(event.code) {
-    case 'Escape':openPause();break;
+    case 'Escape':event.preventDefault();openPause();break;
     case 'KeyE':switchDoors();break;
     case 'KeyC':world.cycleCamera();break;
     case 'KeyH':switchAssist();break;
