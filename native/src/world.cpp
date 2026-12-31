@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <numeric>
 #include <set>
 #include <unordered_map>
@@ -767,6 +768,8 @@ struct World::Data {
 
     explicit Data(const Map& data,const Assets& root):map(data),passengers(root) {
         shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+        if(!IsShaderValid(shader)||shader.id==rlGetShaderIdDefault())
+            throw std::runtime_error("The graphics driver could not compile the city renderer.");
         cameraUniform=GetShaderLocation(shader,"cameraPos");
         gaitUniform=GetShaderLocation(shader,"gait");
         poseUniform=GetShaderLocation(shader,"busPose[0]");
@@ -789,6 +792,10 @@ struct World::Data {
         shader.locs[SHADER_LOC_MAP_OCCLUSION]=GetShaderLocation(shader,"gravelMaterial");
         shader.locs[SHADER_LOC_MAP_HEIGHT]=GetShaderLocation(shader,"waterMaterial");
         depth=LoadShaderFromMemory(depthVertex,depthFragment);
+        if(!IsShaderValid(depth)||depth.id==rlGetShaderIdDefault()) {
+            UnloadShader(shader);
+            throw std::runtime_error("The graphics driver could not compile the shadow renderer.");
+        }
         caster=LoadMaterialDefault();caster.shader=depth;
         shadow=LoadRenderTexture(2048,2048);
         SetTextureFilter(shadow.texture,TEXTURE_FILTER_POINT);

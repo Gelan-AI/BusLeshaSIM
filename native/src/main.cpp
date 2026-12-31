@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -663,42 +664,49 @@ public:
 };
 }
 
+#ifdef _WIN32
+void installStartupDiagnostics();
+void showStartupError(const char* message);
+#endif
+
 int main() {
     SetTraceLogLevel(LOG_WARNING);
-    unsigned int flags=FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|FLAG_MSAA_4X_HINT;
+#ifdef _WIN32
+    installStartupDiagnostics();
+#endif
+    unsigned int flags=FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT;
 #ifndef _WIN32
-    // On Windows, GLFW already reports client pixels. Raylib's extra HiDPI scale
-    // is set at startup and can get out of sync with the client area on resize.
-    flags|=FLAG_WINDOW_HIGHDPI;
+    flags|=FLAG_WINDOW_HIGHDPI|FLAG_MSAA_4X_HINT;
 #endif
     SetConfigFlags(flags);
-    InitWindow(1360,765,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
-    SetWindowMinSize(960,540);
-    SetExitKey(KEY_NULL);
-    SetTargetFPS(60);
-    auto assets=utfPath(GetApplicationDirectory())/"assets";
-    if(!std::filesystem::is_regular_file(assets/"novokuznetsk.nkz"))assets=std::filesystem::current_path()/"assets";
-    try{
-        const Assets resources(assets);
+    const char* stage="OpenGL 3.3";
+    try {
+        InitWindow(1360,765,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
+        if(!IsWindowReady())throw std::runtime_error("Could not initialize the graphics device.");
+        SetWindowMinSize(960,540);
+        SetExitKey(KEY_NULL);
+        SetTargetFPS(60);
+        stage="Game assets";
+        const Assets resources(utfPath(GetApplicationDirectory())/"assets");
         const auto iconBytes=resources.read("nkz.png");
         auto icon=LoadImageFromMemory(".png",iconBytes.data(),int(iconBytes.size()));
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
         const Map map(resources.read("novokuznetsk.nkz"));
+        stage="Renderer and audio";
         Game game(map,resources);
+        stage="Game loop";
         while(!WindowShouldClose()){
             float dt=std::min(.25f,GetFrameTime());
             game.update(dt);game.draw(dt);
         }
     } catch(const std::exception& e) {
-        TraceLog(LOG_ERROR,"%s",e.what());
-        while(!WindowShouldClose()&&!IsKeyPressed(KEY_ESCAPE)){
-            BeginDrawing();ClearBackground(back);
-            DrawText("Could not load Novokuznetsk Transit.",44,44,24,WHITE);
-            DrawText(e.what(),44,88,19,{186,196,200,255});
-            DrawText("Open the original Windows build with embedded game assets.",44,130,17,{186,196,200,255});
-            EndDrawing();
-        }
-        CloseWindow();return 1;
+        const std::string message=std::string(stage)+"\n"+e.what();
+        TraceLog(LOG_ERROR,"%s",message.c_str());
+#ifdef _WIN32
+        showStartupError(message.c_str());
+#endif
+        if(IsWindowReady())CloseWindow();
+        return 1;
     }
     CloseWindow();return 0;
 }
