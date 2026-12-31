@@ -1518,21 +1518,26 @@ struct World::Data {
         }
     }
 
-    void busSegment(const Trip& trip,Point position,float yaw,float floor,float length,
+    void busSegment(const Trip& trip,Point position,float yaw,float floor,float slope,float length,
                     std::span<const float> axles,Mesh skirt,bool cab,bool tail) {
         const Point f{std::sin(yaw),std::cos(yaw)},r=rightOf(f);
         const float nose=length*.5f,half=trip.bus.width*.5f,h=trip.bus.height;
         const Color paint=shift(trip.bus.paint,1-.285f*trip.damage),roof=trip.bus.roof,accent=trip.bus.accent;
         const Color frame{39,48,54,255},glass{156,174,191,255};
         const Surface metal=paint.b>paint.r+30?PaintBlue:PaintIvory;
-        auto at=[&](float x,float height,float z){return v3(position+r*x+f*z,floor+height);};
+        const float pitch=std::atan(slope);
+        const float sine=std::sin(pitch),cosine=std::cos(pitch);
+        const auto tilt=MatrixRotateX(-pitch);
+        auto at=[&](float x,float height,float z) {
+            return v3(position+r*x+f*(z*cosine-height*sine),floor+height*cosine+z*sine);
+        };
         auto part=[&](float x,float height,float z,Vector3 size,Color color,Surface mat=Plain,float rotation=0) {
-            block(at(x,height,z),size,color,mat,yaw+rotation);
+            object(cube,mat,at(x,height,z),size,color,yaw,MatrixMultiply(MatrixRotateY(rotation),tilt));
         };
         auto round=[&](float y,float z,float w,float height,float depth,Color color,Surface mat) {
-            object(roundCube,mat,at(0,y,z),{w,height,depth},color,yaw);
+            object(roundCube,mat,at(0,y,z),{w,height,depth},color,yaw,tilt);
         };
-        object(skirt,metal,at(0,0,0),{1.f,1.f,1.f},paint,yaw);
+        object(skirt,metal,at(0,0,0),{1.f,1.f,1.f},paint,yaw,tilt);
         round(.74f,0,trip.bus.width-.65f,.59f,length-.14f,frame,Plain);
         round(h*.548f,0,trip.bus.width-.095f,.27f,length-.11f,accent,PaintIvory);
         round(h*.751f,0,trip.bus.width-.11f,h*.39f,length-.13f,frame,PaintIvory);
@@ -1551,6 +1556,12 @@ struct World::Data {
             part(0,.923f,nose+.075f,{.42f,.11f,.039f},{215,217,197,255});
         }
         if(tail) {
+            // The skirt has open ends. One solid rear panel closes the seams
+            // between the bumper, engine cover, window frame and roof.
+            constexpr float rearBottom=.435f;
+            const float rearTop=h*.974f;
+            round((rearTop+rearBottom)*.5f,-nose+.151f,trip.bus.width-.032f,
+                  rearTop-rearBottom,.145f,paint,metal);
             part(0,h*.747f,-nose+.042f,{trip.bus.width*.819f,h*.28f,.047f},glass,Glass);
             round(.53f,-nose+.022f,trip.bus.width-.14f,.221f,.12f,frame,PaintIvory);
             part(0,1.02f,-nose+.018f,{trip.bus.width-.155f,.66f,.13f},paint,metal);
@@ -1599,7 +1610,7 @@ struct World::Data {
                 const bool steer=cab&&i+1==axles.size();
                 const float turn=steer?trip.steering:0;
                 const float x=side*(half-(steer?.39f:.177f));
-                object(wheel,Plain,at(x,.460f,axles[i]),{1,1,1},WHITE,yaw,MatrixMultiply(MatrixRotateX(cachedTire*side),MatrixRotateY(turn)));
+                object(wheel,Plain,at(x,.460f,axles[i]),{1,1,1},WHITE,yaw,MatrixMultiply(MatrixMultiply(MatrixRotateX(cachedTire*side),MatrixRotateY(turn)),tilt));
             }
         }
         static constexpr const char* digits[]{
@@ -1634,27 +1645,41 @@ struct World::Data {
                      mark%3==0?Color{134,141,148,255}:shift(frame,.64f),Plain);
             }
         }
-        groundShadow(position+Point{.34f,.23f},floor,trip.bus.width*1.48f,length*1.13f,yaw,1.f);
+        groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
     }
-    void bus(const Trip& trip,float floor) {
+    void bus(const Trip& trip) {
         const auto id=std::size_t(&trip.bus-buses.data());
-        const std::array<float,2> front{trip.bus.rearAxle,trip.bus.rearAxle+trip.bus.wheelbase};
-        busSegment(trip,trip.position,trip.yaw,floor,trip.bus.cabLength(),front,skirts[id][0],true,!trip.bus.articulated());
-        if(!trip.bus.articulated())return;
-        const auto tail=trip.trailerPosition();const float y=drivingY(tail);
-        const std::array<float,1> axle{-trip.bus.trailerLength()*.20f};
-        busSegment(trip,tail,trip.trailerYaw,y,trip.bus.trailerLength(),axle,skirts[id][1],false,true);
-        const auto f1=Point{std::sin(trip.yaw),std::cos(trip.yaw)};
-        const auto f2=Point{std::sin(trip.trailerYaw),std::cos(trip.trailerYaw)};
+        const auto& bus=trip.bus;
+        const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
+        const std::array<float,2> front{bus.rearAxle,bus.rearAxle+bus.wheelbase};
+        const float rearRoad=drivingY(trip.position+forward*front[0]);
+        const float frontRoad=drivingY(trip.position+forward*front[1]);
+        const float frontSlope=(frontRoad-rearRoad)/bus.wheelbase;
+        const float floor=rearRoad-front[0]*frontSlope;
+        busSegment(trip,trip.position,trip.yaw,floor,frontSlope,bus.cabLength(),front,skirts[id][0],true,!bus.articulated());
+        if(!bus.articulated())return;
+
+        const auto tail=trip.trailerPosition();
+        const Point tailForward{std::sin(trip.trailerYaw),std::cos(trip.trailerYaw)};
+        const std::array<float,1> axle{-bus.trailerLength()*.20f};
+        const float hitchOffset=bus.trailerLength()*.5f+.36f;
+        const float hitchHeight=floor-(bus.cabLength()*.5f+.41f)*frontSlope;
+        const float trailerRoad=drivingY(tail+tailForward*axle[0]);
+        // The trailer has one axle. Its other support is the front section's hitch.
+        const float tailSlope=(hitchHeight-trailerRoad)/(hitchOffset-axle[0]);
+        const float tailFloor=trailerRoad-axle[0]*tailSlope;
+        busSegment(trip,tail,trip.trailerYaw,tailFloor,tailSlope,bus.trailerLength(),axle,skirts[id][1],false,true);
+
         const auto connection=trip.hitch();
-        const auto frontEnd=connection+f1*.42f,rearEnd=connection-f2*.36f;
-        const float roll=angleDiff(trip.trailerYaw,trip.yaw);
+        const auto frontEnd=connection+forward*.42f,rearEnd=connection-tailForward*.36f;
+        const float yawChange=angleDiff(trip.trailerYaw,trip.yaw);
         for(int i=0;i<9;i++){
             const float t=i/8.f;
             const auto at=rearEnd+(frontEnd-rearEnd)*t;
-            block(v3(at,std::lerp(y,floor,t)+trip.bus.height*.577f),
-                {trip.bus.width*(i%2?.878f:.919f),trip.bus.height*.774f,.11f},
-                i%2?Color{43,49,53,255}:Color{57,63,69,255},Plain,trip.trailerYaw+roll*t);
+            const float y=std::lerp(hitchHeight-.36f*tailSlope,hitchHeight+.42f*frontSlope,t);
+            block(v3(at,y+bus.height*.577f),
+                {bus.width*(i%2?.878f:.919f),bus.height*.774f,.11f},
+                i%2?Color{43,49,53,255}:Color{57,63,69,255},Plain,trip.trailerYaw+yawChange*t);
         }
     }
 
@@ -1766,7 +1791,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     for(const auto& stop:trip.route.stops) {
         if(length(stop.road-p)<270.f)d.canopy(trip,stop,signFont);
     }
-    if(d.cameraMode!=1)d.bus(trip,d.driveHeight);
+    if(d.cameraMode!=1)d.bus(trip);
     rlEnableBackfaceCulling();
     EndMode3D();
 }
