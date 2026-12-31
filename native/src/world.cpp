@@ -1567,8 +1567,10 @@ struct World::Data {
             part(0,1.02f,-nose+.018f,{trip.bus.width-.155f,.66f,.13f},paint,metal);
             part(0,1.261f,-nose-.056f,{.426f,.13f,.022f},{205,209,187,255});
             part(0,h*.883f,-nose-.01f,{.75f,.252f,.018f},{35,38,38,255});
-            for(int i=0;i<6;i++)part(0,.77f+.046f*i,-nose-.06f,{1.14f,.022f,.033f},frame);
-            part(0,1.13f,-nose-.065f,{1.55f,.019f,.028f},frame);
+            // Surface details sit against the solid painted engine cover.
+            for(int i=0;i<4;i++)part(0,.81f+.046f*i,-nose-.048f,
+                {1.03f,.012f,.008f},shift(paint,.62f),metal);
+            part(0,1.13f,-nose-.048f,{1.55f,.014f,.008f},shift(paint,.74f),metal);
             part(0,h*.624f,-nose+.009f,{1.98f,.049f,.052f},frame);
             for(float side:{-1.f,1.f}){
                 part(side*.83f,h*.77f,-nose+.01f,{.025f,.74f,.042f},frame);
