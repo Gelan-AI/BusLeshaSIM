@@ -251,7 +251,7 @@ class Game {
     World world;
     GameAudio audio;
     std::array<Texture2D,buses.size()> pictures{};
-    Texture2D skyTexture{};
+    Texture2D skyTexture{},cabTexture{};
     RenderTexture2D minimap{};
     Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
     std::unique_ptr<Trip> trip;
@@ -272,13 +272,21 @@ public:
             pictures[i]=assets.texture(buses[i].photo);
             SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
         }
+        cabTexture=assets.texture("cab.png");
+        GenTextureMipmaps(&cabTexture);
+        SetTextureFilter(cabTexture,TEXTURE_FILTER_TRILINEAR);
         skyTexture=assets.texture("sky.jpg");
         SetTextureFilter(skyTexture,TEXTURE_FILTER_BILINEAR);
         minimap=LoadRenderTexture(384,290);
         SetTextureFilter(minimap.texture,TEXTURE_FILTER_BILINEAR);
         mapView.fit(0);
     }
-    ~Game(){for(auto& t:pictures)if(t.id)UnloadTexture(t);if(skyTexture.id)UnloadTexture(skyTexture);UnloadRenderTexture(minimap);}
+    ~Game(){
+        for(auto& t:pictures)if(t.id)UnloadTexture(t);
+        UnloadTexture(cabTexture);
+        UnloadTexture(skyTexture);
+        UnloadRenderTexture(minimap);
+    }
     void say(std::string message) {toast=std::move(message);toastTime=2.6f;}
     void go() {
         trip=std::make_unique<Trip>(map.routes[selected],buses[model]);screen=Screen::Trip;
@@ -527,15 +535,28 @@ public:
         ui.text(std::to_string(scroll+1)+"–"+std::to_string(std::min(scroll+13,int(entries.size())))+" из "+std::to_string(entries.size()),1361,722,14,muted);
     }
     void cockpit() const {
-        DrawTriangle({0,0},{0,900},{92,900},{27,34,39,255});
-        DrawTriangle({1600,0},{1504,900},{1600,900},{27,34,39,255});
-        DrawRectangle(0,0,1600,28,{29,36,41,255});
-        DrawRectangleGradientV(0,722,1600,178,{39,47,51,255},{16,23,27,255});
-        DrawRectangle(0,715,1600,10,{71,82,84,255});
-        for(int i=0;i<4;i++)DrawCircleLines(482,831,84+i*3,{52,63,67,255});
-        DrawCircleV({482,831},37,{49,57,59,255});
-        DrawLineEx({404,814},{560,814},12,{48,57,60,255});
-        DrawLineEx({482,837},{482,901},11,{48,57,60,255});
+        DrawTexturePro(cabTexture,{0,0,float(cabTexture.width),float(cabTexture.height)},
+                       {0,0,uiW,uiH},{},0,WHITE);
+        const float kph=trip->speed*3.6f;
+        auto gauge=[&](int x,float value,float maximum,int interval){
+            const auto tick=[&](float reading,float radius) {
+                const float angle=2.65f+4.12f*reading/maximum;
+                return Vector2{x+radius*std::cos(angle),733+radius*.93f*std::sin(angle)};
+            };
+            DrawEllipse(x,733,67,61,{26,29,33,255});
+            for(int i=0;i<=int(maximum);i+=interval){
+                DrawLineEx(tick(i,55),tick(i,61),2,{186,198,213,255});
+                const auto p=tick(i,44);
+                ui.center(std::to_string(i),p.x,p.y-6,12,white,true);
+            }
+            DrawLineEx({float(x),733},tick(std::clamp(value,0.f,maximum),54),3,{236,54,38,255});
+            DrawCircle(x,733,8,{51,54,56,255});
+        };
+        gauge(769,kph,120,20);
+        gauge(502,.68f+std::fmod(kph,19.f)*.074f,4,1);
+        DrawRectangle(598,686,76,80,{8,31,64,255});
+        ui.center(std::to_string(int(kph+.5f)),636,690,36,{161,221,255,255},true);
+        ui.center(trip->reverse?"R   км/ч":"D   км/ч",636,735,15,white,true);
     }
     void hud() {
         if(world.cockpit())cockpit();
@@ -589,10 +610,11 @@ public:
         else if(trip->missed)message="Остановка позади. T — вернуться к остановке";
         if(!message.empty()) {
             float width=ui.width(message,17,true)+34;
-            panel({800-width/2,730,width,41},alpha(back,237),outline,7);
-            ui.center(message,800,739,17,white,true);
+            const float messageY=world.cockpit()?483.f:730.f;
+            panel({800-width/2,messageY,width,41},alpha(back,237),outline,7);
+            ui.center(message,800,messageY+9,17,white,true);
         }
-        const Rectangle doors{655,788,290,54};
+        const Rectangle doors{world.cockpit()?936.f:655.f,788,290,54};
         if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
             operateDoors();
         }

@@ -21,3 +21,25 @@ SRTM courtesy of NASA, NGA and USGS.
 Building textures, sky and vehicle menu illustrations are generated game assets.
 Vehicle roster references: https://fotobus.msk.ru/depot/1181 and https://fotobus.msk.ru/depot/6401
 The Russian public-address recordings are generated in Sound using a fictional announcer voice.
+
+Visual references for modeled architecture in Novokuznetsk (reference only)
+https://commons.wikimedia.org/wiki/File:Novokuznetsk_railway_station_renovated.jpg
+https://commons.wikimedia.org/wiki/File:Novokuznetsk_DramaTheatre.jpg
+https://commons.wikimedia.org/wiki/File:Novokuznetsk-MetallurgovStreet-6.jpg
+https://commons.wikimedia.org/wiki/File:Novokuznetsk_trolleybus_046.JPG
+
+Photographic ground materials from Poly Haven, CC0
+https://polyhaven.com/a/asphalt_04
+https://polyhaven.com/a/grass_ground
+https://polyhaven.com/a/concrete_pavement
+https://polyhaven.com/a/gravelly_sand
+
+Passenger meshes and textures adapted from MakeHuman CC0 assets
+HM08 base mesh, macrodetails, system eyes, hair, eyebrows, casual outfits and shoes
+Manuel Bastioni, Data Collection AB, Joel Palmius, Jonas Hauquier and MakeHuman contributors
+https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.ASSETS.md
+https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+https://creativecommons.org/publicdomain/zero/1.0/
+The tree cutouts and the facade texture atlas were generated for this game.
+The cockpit foreground is a generated illustration with instruments drawn by the game.
+The theatre fountain follows the basin at https://www.openstreetmap.org/way/34329986

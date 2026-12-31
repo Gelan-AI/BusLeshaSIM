@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "passengers.hpp"
 #include "terrain_surface.hpp"
 #include "raymath.h"
 #include "rlgl.h"
@@ -30,13 +31,23 @@ uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 matNormal;
 uniform vec4 crush;
+uniform vec2 gait;
 uniform vec2 carExtents;
+out float localHeight;
 out vec3 worldPos;
 out vec3 normal;
 out vec2 uv;
 out vec4 color;
 void main(){
+    localHeight=vertexPosition.y;
     vec3 displaced=vertexPosition;
+    if(gait.x!=0.){
+        float arm=smoothstep(.15,.23,abs(displaced.x))*smoothstep(.76,1.,displaced.y);
+        float leg=1.-smoothstep(.7,1.,displaced.y);
+        float stride=sign(displaced.x)*gait.y;
+        displaced.z+=stride*(leg*(.95-displaced.y)*.21-arm*max(0.,1.4-displaced.y)*.23);
+        displaced.y+=leg*max(0.,stride)*.046;
+    }
     if(carExtents.x>0.){
         vec2 side=vertexPosition.xz/carExtents;
         float crease=.63+.28*sin(vertexPosition.y*13.+vertexPosition.z*4.);
@@ -51,6 +62,7 @@ void main(){
     gl_Position=mvp*vec4(displaced,1.0);
 })";
 const char* const fragmentShader=R"(#version 330
+in float localHeight;
 in vec3 worldPos;
 in vec3 normal;
 in vec2 uv;
@@ -70,6 +82,10 @@ uniform vec2 finish;
 uniform float water;
 uniform float tick;
 uniform float shadows;
+uniform vec4 busPose[2];
+uniform vec4 busSize;
+uniform vec2 gait;
+uniform int foliage;
 out vec4 finalColor;
 const vec3 sunDirection=vec3(-.566,.786,-.249);
 float visibility(vec3 n) {
@@ -78,7 +94,7 @@ float visibility(vec3 n) {
     vec3 at=projected.xyz/projected.w*.5+.5;
     if(any(lessThan(at,vec3(.007)))||any(greaterThan(at,vec3(.993)))) return 1.;
     float depth=at.z-(.00048+.00165*(1.-max(0.,dot(n,sunDirection))));
-    vec2 stepSize=vec2(1.0/1024.0);
+    vec2 stepSize=1./vec2(textureSize(shadowMap,0));
     float lit=0.;
     const vec2 taps[5]=vec2[](vec2(0),vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
     for(int i=0;i<5;i++){
@@ -88,13 +104,34 @@ float visibility(vec3 n) {
     float edge=max(abs(at.x*2.-1.),abs(at.y*2.-1.));
     return mix(lit*.2,1.,smoothstep(.72,.975,edge));
 }
+float busOcclusion(vec4 pose,float halfLength) {
+    if(halfLength<=0.)return 0.;
+    vec2 p=worldPos.xz-pose.xy;
+    vec2 across=vec2(-pose.w,pose.z);
+    vec2 local=vec2(dot(p,across),dot(p,pose.zw));
+    vec2 extent=vec2(busSize.z,halfLength);
+    vec2 ray=vec2(dot(sunDirection.xz,across),dot(sunDirection.xz,pose.zw))/sunDirection.y;
+    vec2 nearSide=(-extent-local)/(ray+.00001);
+    vec2 farSide=(extent-local)/(ray+.00001);
+    vec2 enter=min(nearSide,farSide),leave=max(nearSide,farSide);
+    float span=min(busSize.w,min(leave.x,leave.y))-max(.26,max(enter.x,enter.y));
+    return smoothstep(-.05,.24,span);
+}
 vec3 filmic(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 vec3 groundColor(int cover,vec2 p,vec2 mx,vec2 my) {
-    if(cover<=1)return textureGrad(grassMaterial,p/4.5,mx/4.5,my/4.5).rgb*(cover==1?.69:.58);
+    if(cover<=1){
+        vec3 lawn=textureGrad(grassMaterial,p/6.,mx/6.,my/6.).rgb;
+        float patch=textureGrad(grassMaterial,p.yx/29.,mx.yx/29.,my.yx/29.).g;
+        return lawn*vec3(.69,1.,.72)*(.63+patch*.65);
+    }
     if(cover==2||cover==5)return textureGrad(gravelMaterial,p/8.,mx/8.,my/8.).rgb*(cover==2?.55:.66);
-    if(cover==3)return textureGrad(asphaltMaterial,p/8.,mx/8.,my/8.).rgb*.54;
+    if(cover==3){
+        vec3 stone=textureGrad(asphaltMaterial,p/7.,mx/7.,my/7.).rgb;
+        float wear=textureGrad(asphaltMaterial,p.yx/28.,mx.yx/28.,my.yx/28.).r;
+        return stone*vec3(.60,.62,.65)*(.67+wear*.54);
+    }
     if(cover==4)return textureGrad(sidewalkMaterial,p/4.2,mx/4.2,my/4.2).rgb*.72;
-    if(cover==7)return vec3(.69,.66,.57);
+    if(cover==7)return textureGrad(asphaltMaterial,p/3.,mx/3.,my/3.).rrr*1.14;
     return textureGrad(waterMaterial,p/13.+vec2(.019,.011)*tick,mx/13.,my/13.).rgb*vec3(.63,.76,.83);
 }
 int groundId(ivec2 cell,ivec2 size) {
@@ -116,12 +153,23 @@ void main(){
         vec2 f=fract(pixel);
         int a=groundId(q,size), b=groundId(q+ivec2(1,0),size);
         int c=groundId(q+ivec2(0,1),size), e=groundId(q+ivec2(1,1),size);
+        vec4 codes=vec4(a,b,c,e);
+        vec4 weights=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
+        vec4 lineWeights=weights*step(vec4(8.),codes);
+        float coverage=dot(lineWeights,vec4(1.));
+        a=a>=8?3:a; b=b>=8?3:b; c=c>=8?3:c; e=e>=8?3:e;
         vec3 base=groundColor(a,p,mx,my);
         if(a!=b||a!=c||a!=e){
             vec3 t0=a==b?base:groundColor(b,p,mx,my);
             vec3 t1=a==c?base:groundColor(c,p,mx,my);
             vec3 t2=a==e?base:c==e?t1:b==e?t0:groundColor(e,p,mx,my);
             base=mix(mix(base,t0,f.x),mix(t1,t2,f.x),f.y);
+        }
+        if(coverage>.48){
+            float dist=abs(dot(codes-128.,lineWeights))*.01/coverage;
+            float blur=clamp(.42*max(length(mx),length(my)),.008,.20);
+            float paint=(1.-smoothstep(.078-blur,.078+blur,dist))*smoothstep(.48,.95,coverage);
+            base=mix(base,vec3(.69,.68,.62)*(.68+base.r),paint*(1.-smoothstep(70.,170.,d)));
         }
         texel=vec4(base,1.);
         int cover=f.y<.5?(f.x<.5?a:b):(f.x<.5?c:e);
@@ -130,36 +178,69 @@ void main(){
     } else {
         texel=texture(texture0,sampleUv,lod)*colDiffuse*color;
     }
+    if(gait.x!=0. && uv.x>.5 && uv.y<.75 && localHeight>.95){
+        // Recolour the repeated blue fabrics while retaining the stitched details.
+        if(texel.b>texel.r*1.35 && texel.b>texel.g*1.12){
+            if(gait.x==2.)texel.rgb=texel.bgr*vec3(.88,.7,.82);
+            if(gait.x==6.)texel.rgb=texel.brg*vec3(.85,.85,.77);
+            if(gait.x==8.)texel.rgb=texel.rbg*vec3(.83,.63,.74);
+        }
+    }
+    if(foliage==1 || gait.x!=0.){
+        if(texel.a<(foliage==1?.38:.31))discard;
+        texel.a=1.;
+    }
     vec3 n=normalize(normal);
+    if(foliage==1)n=normalize(vec3(normal.x*.3,1.,normal.z*.3));
     vec3 v=normalize(cameraPos-worldPos);
     vec3 h=normalize(v+sunDirection);
     float ndl=max(dot(n,sunDirection),0.);
     float direct=visibility(n);
+    if(groundTile.z>0. && d<70.){
+        float shade=max(busOcclusion(busPose[0],busSize.x),busOcclusion(busPose[1],busSize.y));
+        direct*=1.-shade;
+        texel.rgb*=1.-.17*shade;
+    }
     float facing=max(.03,dot(n,v));
     vec3 base=pow(max(texel.rgb,vec3(.001)), vec3(2.15));
     vec3 sky=mix(vec3(.277,.292,.302),vec3(.535,.571,.639),n.y*.5+.5);
+    if(foliage==1)direct=.31+.49*direct;
     float sr=mix(99.,9.,properties.y);
     float hot=pow(max(0.,dot(n,h)),sr)*properties.x*(.12+direct*.69);
     float rim=pow(1.-facing,4.)*properties.x;
     vec3 reflected=mix(vec3(.04,.07,.095),vec3(.37,.51,.68),smoothstep(-.25,.84,reflect(-v,n).y));
+    if(properties.x>.68){
+        vec3 ray=reflect(-v,n);
+        vec2 glassUV=vec2(atan(ray.x,ray.z)*.58,clamp(.65-ray.y*.9,.02,.98));
+        vec3 scene=texture(texture0,glassUV).rgb;
+        base=mix(base,scene*scene,.55);
+    }
     vec3 colorLinear=base*(sky+(direct*.99+.06)*ndl*vec3(1.,.928,.81))+reflected*(rim*.34+properties.x*.105)+hot*vec3(1.,.9,.76);
     if(liquid>.5){
         float sparkle=sin(uv.x*12.+uv.y*8.+tick*.81)*sin(uv.x*6.-uv.y*11.+tick*.72);
         colorLinear+=vec3(.043,.079,.098)*max(0.,sparkle);
     }
     vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
-    float haze=1.-exp(-pow(d*.00102,1.24));
+    float haze=1.-exp(-pow(d*.00148,1.18));
     vec3 fog=vec3(.674,.757,.802);
     finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
 const char* const depthVertex=R"(#version 330
 in vec3 vertexPosition;
 uniform mat4 mvp;
-void main(){gl_Position=mvp*vec4(vertexPosition,1.);}
+in vec2 vertexTexCoord;
+out vec2 uv;
+void main(){
+    uv=vertexTexCoord;
+    gl_Position=mvp*vec4(vertexPosition,1.);
+}
 )";
 const char* const depthFragment=R"(#version 330
 out vec4 finalColor;
+in vec2 uv;
+uniform sampler2D texture0;
 void main(){
+    if(texture(texture0,uv).a<.4)discard;
     float f=clamp(gl_FragCoord.z,0.,.99999)*255.;
     finalColor=vec4(floor(f)/255.,fract(f),0.,1.);
 }
@@ -472,6 +553,174 @@ Mesh busSkirt(float length,float width,float height,std::span<const float> axles
 
 int tile(float coordinate) {return int(std::floor(coordinate/tileSize));}
 
+// Local axes let the architectural details follow the surveyed footprint.
+struct Facade {
+    Batch& batch;
+    Point center,along,outward;
+    float base;
+    Vector3 at(float x,float y,float depth)const {
+        return v3(center+along*x+outward*depth,base+y);
+    }
+    void slab(float x,float y,float z,float width,float height,float depth,Color color,Surface material=Plain)const {
+        auto& mesh=batch[material];
+        const float l=x-width/2,r=x+width/2,b=y-height/2,t=y+height/2;
+        const float front=z+depth/2,back=z-depth/2;
+        auto a=at(l,b,front),c=at(r,b,front),d=at(r,t,front),e=at(l,t,front);
+        auto f=at(l,b,back),g=at(r,b,back),h=at(r,t,back),i=at(l,t,back);
+        mesh.quad(a,c,d,e,color);
+        mesh.quad(g,f,i,h,color);
+        mesh.quad(f,a,e,i,color);
+        mesh.quad(c,g,h,d,color);
+        mesh.quad(e,d,h,i,color);
+        mesh.quad(f,g,c,a,shift(color,.63f));
+    }
+    void gable(float half,float y,float rise,float depth,Color wall,Color roof)const {
+        auto& stone=batch[Plain];
+        for(float sign:{-1.f,1.f}){
+            auto a=at(-half,y,depth*sign),b=at(half,y,depth*sign),peak=at(0,y+rise,depth*sign);
+            stone.tri(a,b,peak,{},{},{},wall);
+            stone.quad(at(half*sign,y,-depth),at(half*sign,y,depth),
+                       at(0,y+rise,depth),at(0,y+rise,-depth),roof);
+        }
+    }
+};
+
+void railwayStation(Batch& batch,Point center,float base) {
+    constexpr Color ochre{219,160,91,255},cream{245,230,197,255},red{134,50,45,255};
+    constexpr Color stone{76,70,62,255},glass{134,145,151,255};
+    const auto axis=unit(Point{.83f,.56f});
+    const Facade hall{batch,center,axis,rightOf(axis)*-1,base};
+    hall.slab(0,4.f,0,103,12.f,19,ochre);
+    hall.slab(0,.35f,0,103.3f,1.35f,19.5f,stone);
+    hall.slab(0,9.7f,0,104,.82f,20.3f,cream);
+    hall.slab(0,10.3f,0,104,.45f,20.6f,red);
+    for(float side:{-1.f,1.f}) {
+        batch[Plain].quad(hall.at(-51,10.45f,10*side),hall.at(51,10.45f,10*side),
+                          hall.at(51,13,0),hall.at(-51,13,0),red);
+        for(float end:{-1.f,1.f}) {
+            for(int i=0;i<8;i++) {
+                float x=end*(16.4f+4.49f*i);
+                hall.slab(x,5,side*9.61f,2.38f,8.05f,.24f,glass,Glass);
+                hall.slab(x,5,side*9.79f,.075f,8.05f,.13f,stone);
+                for(float y:{2.8f,5.2f,7.6f})
+                    hall.slab(x,y,side*9.82f,2.42f,.11f,.15f,stone);
+                hall.slab(x+end*2.15f,5,side*9.84f,.67f,8.1f,.68f,cream);
+            }
+        }
+        hall.slab(0,7.55f,side*11,26,15.1f,6,ochre);
+        hall.slab(0,8.5f,side*14.1f,18,11,.4f,glass,Glass);
+        for(int i=-4;i<=4;i++)hall.slab(i*2,8.5f,side*14.4f,.12f,11,.21f,stone);
+        hall.slab(0,3.8f,side*15.25f,22,.58f,3.6f,cream);
+        for(int i=-4;i<=4;i++)hall.slab(i*2.25f,1.7f,side*14.15f,2.02f,3.42f,.4f,glass,Glass);
+        for(float x:{-11.f,-9.6f,9.6f,11.f}){
+            hall.slab(x,7.5f,side*14.65f,.92f,15.f,1.1f,cream);
+            hall.slab(x,1.6f,side*14.65f,1.12f,3.2f,1.26f,stone);
+        }
+        hall.slab(0,14.95f,side*14,28,1.f,3.4f,cream);
+    }
+    hall.gable(14.25f,15.45f,4.7f,15.7f,cream,red);
+    hall.slab(0,19.7f,0,10,6.65f,10,ochre);
+    for(float side:{-1.f,1.f}){
+        for(int i=-4;i<=4;i++)hall.slab(i*2.25f,1.7f,side*14.46f,.11f,3.42f,.13f,cream);
+        for(float end:{-1.f,1.f}) {
+            hall.slab(50.5f*end,5.f,side*9.85f,.95f,9.3f,.92f,cream);
+            hall.slab(49.f*end,10.92f,side*9.85f,5.1f,1.19f,1.15f,cream);
+            hall.slab(49.f*end,11.51f,side*9.85f,5.4f,.19f,1.25f,red);
+        }
+    }
+    hall.slab(0,22.86f,0,11,.62f,11,cream);
+    for(float side:{-1.f,1.f})for(float x:{-3.f,0.f,3.f}){
+        hall.slab(x,20.97f,side*5.04f,1.62f,3.06f,.19f,glass,Glass);
+        hall.slab(side*5.04f,20.97f,x,.19f,3.06f,1.62f,glass,Glass);
+    }
+    const auto apex=hall.at(0,26,0);
+    for(float side:{-1.f,1.f}){
+        batch[Plain].tri(hall.at(-5.65f,23,side*5.65f),hall.at(5.65f,23,side*5.65f),apex,{},{},{},red);
+        batch[Plain].tri(hall.at(side*5.65f,23,-5.65f),hall.at(side*5.65f,23,5.65f),apex,{},{},{},red);
+    }
+    for(float side:{-1.f,1.f}) {
+        for(int i=-2;i<=2;++i) {
+            hall.slab(0,4.1f+i*1.72f,side*14.64f,17.92f,.12f,.1f,stone);
+        }
+        hall.slab(0,15.08f,side*15.78f,20.44f,.24f,.13f,red);
+        for(float end:{-1.f,1.f}) {
+            hall.slab(32.4f*end,8.94f,side*10.15f,37.57f,.37f,.33f,cream);
+            hall.slab(32.4f*end,9.3f,side*10.15f,37.57f,.16f,.55f,red);
+        }
+    }
+    hall.slab(0,28.5f,0,.33f,7,.33f,cream);
+    hall.slab(0,33,0,.12f,3,.12f,stone);
+}
+
+void dramaTheatre(Batch& batch,Point center,float base) {
+    constexpr Color cream{229,204,163,255},stone{168,142,107,255},trim{245,226,194,255};
+    const Facade front{batch,center,{0,1},{-1,0},base};
+    front.slab(0,6.4f,0,39.8f,17.2f,76,cream);
+    front.slab(0,17,-16,28,8,31,stone);
+    front.slab(0,21,-16,28.7f,.6f,32,trim);
+    for(int i=0;i<6;i++)front.slab(0,.13f+i*.21f,42,40-i*.35f,.24f,11-i*.8f,stone);
+    for(int i=-3;i<=3;i++){
+        front.slab(i*4.44f,6.6f,38.1f,3.1f,10.8f,.42f,{134,116,94,255},Glass);
+        front.slab(i*4.44f,4.5f,38.4f,3.2f,.34f,.42f,trim);
+    }
+    for(int i=0;i<8;i++) {
+        const float x=(i-3.5f)*4.65f;
+        front.slab(x,1.6f,43,2.15f,.85f,2.15f,stone);
+        front.slab(x,13.3f,43,2.15f,.76f,2.15f,trim);
+        for(int j=0;j<20;j++){
+            auto edge=[&](int angle,float y,float r){
+                return front.at(x+r*std::cos(angle*pi/10),y,43+r*std::sin(angle*pi/10));
+            };
+            batch[Plain].quad(edge(j,1.96f,.86f),edge(j+1,1.96f,.86f),
+                              edge(j+1,13,.72f),edge(j,13,.72f),shift(cream,j%2?.91f:1.f));
+        }
+    }
+    front.slab(0,14.64f,41,38,2.2f,8,cream);
+    front.slab(0,15.96f,41,39,.52f,8.7f,trim);
+    front.slab(0,13.74f,41,38.3f,.23f,8.24f,stone);
+    for(int j=-18;j<=18;j++)front.slab(float(j),15.57f,45.14f,.38f,.34f,.3f,trim);
+    for(int j=-3;j<=3;j++){
+        front.slab(j*4.44f,6.6f,38.37f,.09f,10.8f,.14f,stone);
+        front.slab(j*4.44f,8.7f,38.37f,3.2f,.14f,.14f,stone);
+    }
+    const Facade portico{batch,center+Point{-41,0},{0,1},{-1,0},base};
+    portico.gable(19,16.22f,4.2f,4.35f,cream,stone);
+    for(float side:{-1.f,1.f})for(int i=0;i<15;i++)
+        front.slab(side*19.98f,7.35f,i*4.7f-33,.29f,8.65f,2.5f,{153,156,147,255},Glass);
+}
+
+void theatreFountain(Batch& batch,Point center,float base,float radius) {
+    constexpr Color granite{143,91,74,255},bronze{54,66,61,255};
+    constexpr int sides=72;
+    auto at=[&](int i,float r,float y){
+        float angle=i*2*pi/sides;
+        return v3(center+Point{std::sin(angle),std::cos(angle)}*r,base+y);
+    };
+    for(int i=0;i<sides;i++){
+        auto band=[&](float r0,float y0,float r1,float y1,Color color){
+            batch[Plain].quad(at(i,r0,y0),at(i+1,r0,y0),at(i+1,r1,y1),at(i,r1,y1),color);
+        };
+        band(radius,-1,radius,.68f,granite);
+        band(radius+.08f,.68f,radius+.08f,.82f,granite);
+        band(radius+.08f,.82f,radius-.38f,.82f,shift(granite,1.22f));
+        band(radius-.38f,.82f,radius-.38f,.51f,granite);
+        horizontal(batch[Water],at(i,0,.59f),at(i,radius-.37f,.59f),at(i+1,radius-.37f,.59f),WHITE,4);
+        band(3.1f,.45f,3.1f,1.21f,granite);
+        band(3.1f,1.21f,1.26f,1.26f,granite);
+        band(1.26f,1.24f,2.52f,3.64f,shift(bronze,i%2?.84f:1.04f));
+        band(2.52f,3.64f,2.46f,3.98f,bronze);
+        band(2.46f,3.98f,0,3.92f,bronze);
+        if(i%3==0){
+            const auto foot=at(i,8.5f,.62f);
+            box(batch[Plain],foot,{.22f,.33f,.22f},bronze);
+            const float jet=1.55f+random(i)*.67f;
+            box(batch[Water],Vector3Add(foot,{0,jet*.5f,0}),{.047f,jet,.047f},{153,201,218,165});
+        }
+        const float jet=3.45f+random(i+1)*1.21f;
+        box(batch[Water],at(i,1.69f,3.94f+jet*.5f),{.067f,jet,.067f},{183,213,225,164});
+    }
+}
+
 struct ChunkIndex {
     std::vector<const Feature*> land,water,roads,buildings,props,baseLand,baseWater,baseRoads;
 };
@@ -499,11 +748,13 @@ struct World::Data {
     int cameraUniform{},waterUniform{},timeUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
-    Mesh cube{},roundCube{},wheel{},personHead{},signBoard{},shadowPlane{};
+    Passengers passengers;
+    int gaitUniform{},foliageUniform{},poseUniform{},busSizeUniform{};
+    Mesh cube{},roundCube{},wheel{},signBoard{},shadowPlane{};
     std::array<BusSkirts,buses.size()> skirts{};
     Texture2D contactShadow{};
     std::array<std::array<Mesh,CarParts>,std::size_t(VehicleKind::Count)> carShapes{};
-    Texture2D stopTexture{};
+    Texture2D stopTexture{},stationName{},theatreName{};
     std::string paintedStop;
     Camera3D camera{};
     bool snapCamera=true;
@@ -514,9 +765,13 @@ struct World::Data {
     float cachedTire{}; // wheel roll angle in radians
     bool entryWarmup=true;
 
-    explicit Data(const Map& data,const Assets& root):map(data) {
+    explicit Data(const Map& data,const Assets& root):map(data),passengers(root) {
         shader=LoadShaderFromMemory(vertexShader,fragmentShader);
         cameraUniform=GetShaderLocation(shader,"cameraPos");
+        gaitUniform=GetShaderLocation(shader,"gait");
+        poseUniform=GetShaderLocation(shader,"busPose[0]");
+        busSizeUniform=GetShaderLocation(shader,"busSize");
+        foliageUniform=GetShaderLocation(shader,"foliage");
         waterUniform=GetShaderLocation(shader,"water");
         timeUniform=GetShaderLocation(shader,"tick");
         shadowsUniform=GetShaderLocation(shader,"shadows");
@@ -535,16 +790,18 @@ struct World::Data {
         shader.locs[SHADER_LOC_MAP_HEIGHT]=GetShaderLocation(shader,"waterMaterial");
         depth=LoadShaderFromMemory(depthVertex,depthFragment);
         caster=LoadMaterialDefault();caster.shader=depth;
-        shadow=LoadRenderTexture(1024,1024);
+        shadow=LoadRenderTexture(2048,2048);
         SetTextureFilter(shadow.texture,TEXTURE_FILTER_POINT);
         SetTextureWrap(shadow.texture,TEXTURE_WRAP_CLAMP);
         for(int i=0;i<SurfaceCount;i++) {
             surface[i]=LoadMaterialDefault();surface[i].shader=shader;
             SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
             if(i==Plain)continue;
-            textures[i]=root.texture(std::string(materials[i])+".jpg");
+            textures[i]=root.texture(i==Leaves?"trees.png":std::string(materials[i])+".jpg");
             if(!textures[i].id)continue;
-            GenTextureMipmaps(&textures[i]);SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_8X);
+            GenTextureMipmaps(&textures[i]);
+            SetTextureFilter(textures[i],TEXTURE_FILTER_TRILINEAR);
+            SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_8X);
             SetTextureWrap(textures[i],TEXTURE_WRAP_REPEAT);
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
         }
@@ -574,7 +831,6 @@ struct World::Data {
                 skirts[i][1]=busSkirt(bus.trailerLength(),bus.width,bus.height,tail);
             }
         }
-        personHead=GenMeshSphere(.124f,10,9);
         Geometry sign;
         sign.quad({-.5f,-.5f,0},{.5f,-.5f,0},{.5f,.5f,0},{-.5f,.5f,0});
         signBoard=sign.upload();
@@ -598,19 +854,21 @@ struct World::Data {
         insert(map.localWater,&ChunkIndex::water);
         insert(map.localRoads,&ChunkIndex::roads);
         insert(map.buildings,&ChunkIndex::buildings,true);
-        insert(map.props,&ChunkIndex::props,true);
+        insert(map.props,&ChunkIndex::props);
         camera.fovy=58;camera.up={0,1,0};camera.projection=CAMERA_PERSPECTIVE;
     }
     ~Data() {
         for(auto& [key,chunk]:chunks)chunk.release();
         for(auto& material:surface)MemFree(material.maps);
         for(auto& texture:textures)if(texture.id)UnloadTexture(texture);
-        UnloadMesh(cube);UnloadMesh(wheel);UnloadMesh(personHead);
+        UnloadMesh(cube);UnloadMesh(wheel);
         for(auto& sections:skirts)for(auto& mesh:sections)if(mesh.vertexCount)UnloadMesh(mesh);
         UnloadMesh(signBoard);
         UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);
         for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         if(stopTexture.id)UnloadTexture(stopTexture);
+        if(stationName.id)UnloadTexture(stationName);
+        if(theatreName.id)UnloadTexture(theatreName);
         UnloadRenderTexture(shadow);MemFree(caster.maps);MemFree(ground.maps);UnloadShader(depth);
         UnloadShader(shader);
     }
@@ -646,6 +904,9 @@ struct World::Data {
         }
         return bridge?deck(p,*bridge)+.153f:height(p)+.028f;
     }
+    // Hardscape of the station forecourt and the theatre square, in map metres.
+    static constexpr std::array<Point,4> stationSquare{{{-1207,1998},{-1155,1928},{-1040,1998},{-1080,2061}}};
+    static constexpr std::array<Point,4> theatreSquare{{{-1067,823},{-966,823},{-966,887},{-1067,887}}};
     Texture2D bakeGround(Bounds bounds,const ChunkIndex* cell) const {
         GroundMask mask(bounds);
         if(cell) {
@@ -653,6 +914,8 @@ struct World::Data {
             const auto& water=cell->water.empty()?cell->baseWater:cell->water;
             const auto& roads=cell->roads.empty()?cell->baseRoads:cell->roads;
             for(const auto* shape:land)mask.polygon(shape->points,shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Grass);
+            mask.polygon(stationSquare,Ground::Sidewalk);
+            mask.polygon(theatreSquare,Ground::Sidewalk);
             for(const auto* shape:water)mask.polygon(shape->points,Ground::Water);
             const auto segments=[&](auto action) {
                 for(const auto* road:roads) {
@@ -679,13 +942,35 @@ struct World::Data {
                            std::max(a.x,b.x)+12,std::max(a.z,b.z)+12}.touches(bounds))return;
                 const auto direction=(b-a)*(1/distance);
                 const auto side=rightOf(direction)*(roadW[kind]*.5f-.5f);
-                mask.stripe(a+side,b+side,.18f);
-                mask.stripe(a-side,b-side,.18f);
+                mask.laneLine(a+side,b+side);
+                mask.laneLine(a-side,b-side);
                 for(float start=std::floor(at/11.f)*11.f-at;start<distance;start+=11.f) {
                     const auto from=std::max(0.f,start),to=std::min(distance,start+3.1f);
-                    if(to>from)mask.stripe(a+direction*from,a+direction*to,.18f);
+                    if(to>from)mask.laneLine(a+direction*from,a+direction*to);
                 }
             });
+            for(auto* crossing:cell->props) {
+                if(crossing->kind!=2)continue;
+                const auto point=crossing->points.front();
+                float nearest=3.f,halfWidth=0;
+                Point axis{},center{};
+                for(auto* road:roads) {
+                    if(road->kind<1||road->kind>5||road->detail)continue;
+                    for(std::size_t i=1;i<road->points.size();++i) {
+                        auto a=road->points[i-1],edge=road->points[i]-a;
+                        auto p=a+edge*std::clamp(dot(point-a,edge)/std::max(dot(edge,edge),.001f),0.f,1.f);
+                        if(length(p-point)>=nearest)continue;
+                        nearest=length(p-point);
+                        axis=unit(edge);
+                        halfWidth=roadW[road->kind]*.5f;
+                        center=p;
+                    }
+                }
+                for(float x=.56f-halfWidth;x<halfWidth;x+=1.04f) {
+                    auto p=center+rightOf(axis)*x;
+                    mask.stripe(p-axis*1.72f,p+axis*1.72f,.26f);
+                }
+            }
         }
         Image image{const_cast<std::uint8_t*>(mask.bytes().data()),GroundMask::resolution,GroundMask::resolution,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
         Texture2D tex=LoadTextureFromImage(image);
@@ -775,10 +1060,12 @@ struct World::Data {
         float levels=area<126?1+int(random(hash+4)*2):2+int(random(hash+6)*8);
         float base=height(center)-.15f,h=f.height>1?f.height:levels*3.0f+.7f;
         if(label==4&&f.height<=1)h=area<110?3.5f:6.5f+random(hash+9)*6.f;
-        if(label==5&&f.height<=1)h=12.8f;
+        if(label==5)return railwayStation(batch,center,base);
+        if(label==6)return dramaTheatre(batch,center,base);
+        if(label==7)return theatreFountain(batch,center,base,(f.bounds.right-f.bounds.left)*.5f);
         h=std::min(h,110.0f);
-        const auto wall=label==1?Plaster:label==2?Brickwall:label==3?Office:label==4?Brick:label==5?Plaster:Panel;
-        const auto roof=label==4||label==5?Roof:RoofDark;
+        const auto wall=label==1?Plaster:label==2?Brickwall:label==3?Office:label==4?Brick:Panel;
+        const auto roof=label==4?Roof:RoofDark;
         Color tint=shift({227,223,210,255},.88f+random(hash+7)*.14f);
         const auto triangle=triangulate(f.points);
         for(const auto& t:triangle) {
@@ -797,6 +1084,37 @@ struct World::Data {
             float u=std::max(.5f,std::round(len/3.4f)*.5f);
             float v=std::max(.5f,std::round(h/3.1f)*.5f);
             batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
+            if(len>8&&h>4&&label!=4) {
+                const Point axis=unit(b-a);
+                const Facade face{batch,(a+b)*.5f,axis,rightOf(axis),base};
+                constexpr Color curb{148,142,130,255},trim{213,211,196,255};
+                face.slab(0,.12f,.045f,len,1.12f,.13f,curb);
+                face.slab(0,h-.14f,.075f,len+.22f,.33f,.36f,trim);
+                if(len>14) {
+                    const float entry=len*.18f;
+                    face.slab(entry,1.38f,.085f,2.1f,2.76f,.19f,{68,71,68,255});
+                    face.slab(entry,1.68f,.2f,1.84f,1.72f,.09f,{177,180,185,255},Glass);
+                    face.slab(entry,1.28f,.255f,.09f,2.57f,.055f,curb);
+                    face.slab(entry,2.86f,.69f,3.4f,.19f,1.56f,trim);
+                }
+                if(len>17&&h>7&&wall!=Office) {
+                    const int bays=int(u*2);
+                    const int floors=std::min(16,int(v*2));
+                    const float spacing=len/bays;
+                    for(int bay=1;bay<bays;bay+=4) {
+                        float x=(bay+.5f)*spacing-len*.5f;
+                        for(int floor=1;floor<floors;floor++) {
+                            float y=h-(floors-floor)*(h+.55f)/floors;
+                            face.slab(x,y,.49f,2.71f,.16f,1.08f,trim);
+                            const Color balcony=shift(curb,.76f+random(hash+floor+bay)*.5f);
+                            face.slab(x,y+.54f,1,2.68f,.94f,.065f,balcony);
+                            for(float side:{-1.f,1.f})
+                                face.slab(x+side*1.29f,y+.54f,.5f,.06f,.94f,1.f,balcony);
+                            face.slab(x,y+1.05f,1,2.72f,.052f,.094f,{68,76,80,255});
+                        }
+                    }
+                }
+            }
             if(len>5) {
                 auto p0=v3(a,base+h-.09f),p1=v3(b,base+h-.09f);
                 const Point down=rightOf(unit(b-a))*.15f;
@@ -809,15 +1127,19 @@ struct World::Data {
         }
     }
     void tree(Batch& batch,Point p,float h,std::uint32_t hash)const {
-        const float y=height(p),w=h*(.26f+random(hash)*.08f);
-        Color wood=hash%3==0?Color{180,170,149,255}:Color{121,102,76,255};
-        Color green=shift({156,177,128,255},.91f+random(hash+6)*.22f);
-        box(batch[Brick],v3(p,y+h*.31f),{w*.12f,h*.62f,w*.12f},wood);
-        ellipsoid(batch[Leaves],v3(p,y+h*.75f),{w,h*.3f,w*.87f},green,9,5);
-        for(int k=0;k<2;k++){
-            const float a=pi*k+random(hash+8);
-            Point part=p+Point{std::cos(a),std::sin(a)}*(w*.55f);
-            ellipsoid(batch[Leaves],v3(part,y+h*(.62f+random(hash+k+52)*.2f)),{w*.75f,h*.19f,w*.66f},shift(green,.92f+k*.035f),8,4);
+        const float floor=height(p)-.08f;
+        const bool birch=hash%3==0;
+        const float half=h*(birch?.31f:.411f);
+        const float u0=birch?.556f:.002f,u1=birch?.99f:.551f;
+        const Color tint=shift({181,183,187,255},.85f+random(hash+6)*.30f);
+        auto& leaves=batch[Leaves];
+        for(int i=0;i<3;i++){
+            const float angle=pi*(random(hash+3)+i/3.f);
+            const Point width=Point{std::cos(angle),std::sin(angle)}*half;
+            const auto a=v3(p-width,floor),b=v3(p+width,floor);
+            const auto c=v3(p+width,floor+h),d=v3(p-width,floor+h);
+            leaves.tri(a,b,c,{u0,.995f},{u1,.995f},{u1,.002f},tint);
+            leaves.tri(a,c,d,{u0,.995f},{u1,.002f},{u0,.002f},tint);
         }
     }
     ChunkMesh build(int x,int z) const {
@@ -850,16 +1172,18 @@ struct World::Data {
             for(auto* f:c.buildings)building(batch,*f);
             for(auto* prop:c.props) {
                 const auto p=prop->points.front();
+                if(tile(p.x)!=x||tile(p.z)!=z)continue;
                 if(prop->kind==0)tree(batch,p,std::clamp(prop->height,3.0f,24.0f),seed(p));
-                else streetLamp(batch,p,prop->height);
+                else if(prop->kind==1)streetLamp(batch,p,prop->height);
             }
             int plants=0;
             auto hash=seed(midpoint(b));
-            for(int i=0;i<125&&plants<24;i++) {
+            for(int i=0;i<350&&plants<84;i++) {
                 const Point p{b.left+random(hash+i*7)*tileSize,b.top+random(hash+i*7+1)*tileSize};
+                if(Bounds{-1068,821,-964,890}.contains(p)||Bounds{-1207,1928,-1040,2061}.contains(p))continue;
                 bool green=false;
                 for(auto* f:land)if(f->kind==1&&f->bounds.contains(p)&&inside(p,f->points)){green=true;break;}
-                if(!green&&i>33)continue;
+                if(!green&&i>72)continue;
                 if(std::any_of(water.begin(),water.end(),[&](const Feature* f){return f->bounds.contains(p)&&inside(p,f->points);} ))continue;
                 if(std::any_of(c.buildings.begin(),c.buildings.end(),[&](const Feature* f){return f->bounds.contains(p);} ))continue;
                 bool near=false;
@@ -869,7 +1193,7 @@ struct World::Data {
                     if(distanceToRoad(p,*r)<roadW[std::min(6,int(r->kind))]*.5f+2.2f) {near=true;break;}
                 }
                 if(near)continue;
-                tree(batch,p,green?4.7f+random(hash+i*3)*7.f:4.f+random(hash+i*3)*5.f,hash+i);
+                tree(batch,p,green?7.2f+random(hash+i*3)*10.f:6.f+random(hash+i*3)*6.f,hash+i);
                 ++plants;
             }
         }
@@ -914,6 +1238,8 @@ struct World::Data {
     void finish(Surface material) {
         if(currentFinish==material)return;
         currentFinish=material;
+        int foliage=material==Leaves;
+        SetShaderValue(shader,foliageUniform,&foliage,SHADER_UNIFORM_INT);
         Vector2 value{.027f,.91f};
         if(material==Glass)value={.75f,.15f};
         else if(material==PaintBlue||material==PaintIvory)value={.31f,.29f};
@@ -935,9 +1261,12 @@ struct World::Data {
         for(const auto& [key,chunk]:chunks) {
             const auto offset=Point{(chunk.x+.5f)*tileSize,(chunk.z+.5f)*tileSize}-center;
             if(length(offset)>250)continue;
-            for(Surface s:{Panel,Plaster,Brickwall,Office,Roof,Brick,RoofDark,Leaves}) {
+            const auto plain=caster.maps[MATERIAL_MAP_DIFFUSE].texture;
+            for(Surface s:{Panel,Plaster,Brickwall,Office,Roof,Brick,RoofDark,Concrete,Plain,Leaves}) {
+                if(s==Leaves)SetMaterialTexture(&caster,MATERIAL_MAP_DIFFUSE,textures[Leaves]);
                 if(chunk.meshes[s].vertexCount)DrawMesh(chunk.meshes[s],caster,MatrixIdentity());
             }
+            SetMaterialTexture(&caster,MATERIAL_MAP_DIFFUSE,plain);
         }
         rlEnableBackfaceCulling();
         EndMode3D();
@@ -985,6 +1314,32 @@ struct World::Data {
         }
     }
     void block(Vector3 pos,Vector3 size,Color col,Surface mat=Plain,float yaw=0) {object(cube,mat,pos,size,col,yaw);}
+    void landmarkNames(Point player,Font font) {
+        auto label=[&](Texture2D& texture,const char* text,Point center,Point face,float elevation,
+                       float width,float heightMeters,Color ink) {
+            if(length(center-player)>290)return;
+            if(!texture.id){
+                auto image=GenImageColor(1024,84,BLANK);
+                const auto size=std::min(70.f,69000.f/MeasureTextEx(font,text,70,2).x);
+                const float left=(1024-MeasureTextEx(font,text,size,2).x)*.5f;
+                ImageDrawTextEx(&image,font,text,{left,5},size,2,ink);
+                texture=LoadTextureFromImage(image);
+                UnloadImage(image);
+                GenTextureMipmaps(&texture);
+                SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
+            }
+            auto& mapTexture=surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture;
+            const auto old=mapTexture;
+            mapTexture=texture;
+            object(signBoard,Plain,v3(center+face,height(center)+elevation-.15f),
+                   {width,heightMeters,1},WHITE,std::atan2(face.x,face.z));
+            mapTexture=old;
+        };
+        label(stationName,"Н О В О К У З Н Е Ц К",{-1144.495f,2028.925f},
+              unit(Point{.56f,-.83f})*15.95f,16.53f,19,1.66f,{123,43,33,255});
+        label(theatreName,"Д Р А М А Т И Ч Е С К И Й   Т Е А Т Р",{-930.21f,857.875f},
+              {-45.15f,0},14.6f,30,1.75f,{105,70,36,255});
+    }
     void paintSign(const Stop& stop,Font font) {
         if(paintedStop==stop.name)return;
         paintedStop=stop.name;
@@ -1000,67 +1355,19 @@ struct World::Data {
         SetTextureFilter(stopTexture,TEXTURE_FILTER_TRILINEAR);
     }
     void pedestrian(Point point,float yaw,int style,float step) {
-        struct Wardrobe {
-            Color jacket,pants,skin,hair,accent;
-            float stature,width;
-        };
-        static constexpr Wardrobe outfits[]={
-            {{179,108,49,255},{75,80,86,255},{193,145,115,255},{78,54,30,255},{249,173,39,255},1.06f,.94f},
-            {{101,128,81,255},{78,70,62,255},{212,171,139,255},{105,72,48,255},{176,198,101,255},.95f,1.04f},
-            {{91,99,141,255},{54,66,79,255},{147,96,72,255},{50,37,29,255},{213,83,115,255},1.12f,1.05f},
-            {{195,124,145,255},{58,70,75,255},{218,174,151,255},{95,48,44,255},{244,211,197,255},.84f,.86f},
-            {{63,121,147,255},{59,65,66,255},{203,153,119,255},{63,52,42,255},{218,223,227,255},1.03f,1.03f},
-            {{155,87,63,255},{75,78,64,255},{213,171,142,255},{131,114,94,255},{244,196,62,255},.91f,1.12f},
-            {{196,186,149,255},{67,86,103,255},{181,123,89,255},{49,39,37,255},{211,75,43,255},1.1f,1.03f},
-            {{74,91,117,255},{52,60,78,255},{224,182,147,255},{113,82,41,255},{141,201,178,255},1.00f,.92f},
-            {{125,82,131,255},{100,106,108,255},{196,149,116,255},{66,57,51,255},{248,201,102,255},.98f,1.11f},
-            {{86,132,108,255},{70,71,81,255},{165,112,87,255},{43,34,32,255},{71,105,73,255},1.08f,1.09f},
-        };
-        style=std::abs(style)%int(std::size(outfits));
-        const auto& o=outfits[style];const auto s=o.stature,w=o.width;
-        const Point f{std::sin(yaw),std::cos(yaw)},r{std::cos(yaw),-std::sin(yaw)};
-        const float y=height(point)+.045f;
-        const float move=step==0?0:std::sin(step)*.145f;
-        const float breathing=std::sin(frameTime*1.6f+style*.72f)*.011f;
-        auto at=[&](float x,float a,float z){return v3(point+r*(x*w)+f*z,y+a*s);};
-        auto piece=[&](float x,float a,float z,Vector3 size,Color c){block(at(x,a,z),size,c,Plain,yaw);};
-        auto soft=[&](float x,float a,float z,Vector3 size,Color c){
-            object(personHead,Plain,at(x,a,z),size,c,yaw);
-        };
-        object(roundCube,PaintIvory,at(0,1.16f+breathing,0),{.392f*w,.52f*s,.258f},o.jacket,yaw);
-        piece(0,1.45f,.008f,{.127f,.135f*s,.109f},o.skin);
-        soft(0,1.594f+breathing,.015f,{.90f,1.09f*s,.89f},o.skin);
-        soft(0,1.657f+breathing,-.023f,{1.f,.82f*s,.93f},o.hair);
-        piece(.005f,1.582f+breathing,.128f,{.045f,.055f,.036f},o.skin);
-        piece(0,1.347f,.132f,{.29f*w,.045f*s,.026f},shift(o.accent,.74f));
-        for(float side:{-1.f,1.f}) {
-            const float bounce=side*move;
-            object(roundCube,Plain,at(side*.094f,.52f,bounce),{.146f*w,.70f*s,.148f},o.pants,yaw,MatrixRotateX(bounce*1.44f));
-            object(roundCube,Plain,at(side*.244f,1.144f,-bounce*.72f),{.129f*w,.46f*s,.127f},o.jacket,yaw,MatrixRotateX(-bounce*1.52f));
-            soft(side*.244f,.886f,-bounce,{.44f,.56f,.44f},o.skin);
-            piece(side*.102f,.087f,bounce*1.8f+.054f,{.156f,.13f,.238f},{50,53,53,255});
-        }
-        if(style==0||style==5||style==7){
-            piece(0,1.15f,-.163f,{.32f,.326f*s,.156f},o.accent);
-            piece(0,1.2f,-.252f,{.24f,.171f,.028f},shift(o.accent,.76f));
-        }
-        if(style==1||style==4||style==9) {
-            soft(0,1.705f,.003f,{1.14f,.57f,1.08f},o.accent);
-            if(style==9)for(float side:{-1.f,1.f})
-                soft(side*.086f,1.756f,.041f,{.39f,.50f,.40f},{124,177,70,255});
-            else piece(0,1.658f,.096f,{.25f,.025f,.14f},o.accent);
-        }
-        if(style==2||style==7)for(float side:{-1.f,1.f}) {
-            piece(side*.111f,1.601f,.018f,{.047f,.102f,.071f},o.accent);
-        }
-        if(style==3) {
-            piece(0,1.466f,.067f,{.236f,.096f,.136f},o.accent);
-            piece(.067f,1.366f,.137f,{.09f,.166f,.022f},o.accent);
-        }
-        if(style==6||style==8) {
-            piece(.271f,.731f,.028f,{.285f,.338f,.132f},o.accent);
-            piece(.271f,.915f,.028f,{.145f,.031f,.07f},shift(o.accent,.71f));
-        }
+        const float floor=height(point)+.095f;
+        const float scale=.96f+random(style+128)*.09f;
+        const float idle=std::sin(frameTime*1.3f+style)*.035f;
+        const float stride=step==0?0:std::sin(step);
+        groundShadow(point,floor,.74f,1.08f,yaw,.86f);
+        finish(Plain);
+        const auto rotation=MatrixRotateY(yaw+idle);
+        const auto translation=MatrixTranslate(point.x,floor+.018f*std::abs(stride),point.z);
+        const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
+        const Vector2 gait{float(style%10+1),stride},rest{};
+        SetShaderValue(shader,gaitUniform,&gait,SHADER_UNIFORM_VEC2);
+        passengers.draw(style,surface[Plain],transform);
+        SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
     }
     void canopy(const Trip& trip) {
         auto& s=trip.stop();
@@ -1072,7 +1379,23 @@ struct World::Data {
         auto p=[&](float x,float y,float z){return v3(platform+r*x+forward*z,base+y);};
         auto part=[&](float x,float y,float z,Vector3 size,Color c,Surface m=Plain){block(p(x,y,z),size,c,m,yaw);};
         const Color steel{57,71,77,255}, glass{144,174,183,255};
-        part(.1f,.041f,0,{2.7f,.102f,9.2f},{185,181,160,255},Concrete);
+        float roadEdge=4.7f,nearest=6;
+        const auto cell=index.find(tileKey(tile(s.road.x),tile(s.road.z)));
+        if(cell!=index.end()) {
+            const auto& roads=cell->second.roads.empty()?cell->second.baseRoads:cell->second.roads;
+            for(const auto* road:roads){
+                if(road->kind<1||road->kind>5)continue;
+                const float distance=distanceToRoad(s.road,*road);
+                if(distance>=nearest)continue;
+                nearest=distance;
+                roadEdge=roadW[road->kind]*.5f;
+            }
+        }
+        const float gap=length(platform-s.road);
+        const float apron=std::max(2.85f,gap+1.43f-roadEdge);
+        part(1.43f-apron*.5f,-.151f,0,{apron,.484f,10.8f},{223,222,215,255},Concrete);
+        part(1.49f-apron,.095f,0,{.13f,.043f,10.8f},{193,185,163,255});
+        for(int i=0;i<18;i++)part(1.78f-apron,.098f,i*.56f-4.8f,{.29f,.024f,.545f},{209,165,73,255});
         part(.2f,2.50f,0,{2.0f,.16f,5.5f},steel,Roof);
         for(float end:{-2.55f,2.55f}) {
             part(1.03f,1.21f,end,{.09f,2.44f,.13f},steel);
@@ -1083,7 +1406,11 @@ struct World::Data {
             part(1.f,1.31f,end,{.055f,1.88f,1.62f},glass,Glass);
             part(.97f,1.24f,end,{.08f,2.34f,.06f},steel);
         }
-        part(.66f,.49f,-.7f,{.59f,.08f,2.65f},{177,157,120,255},Brick);
+        for(int i=0;i<4;i++)part(.4f+i*.145f,.49f,-.7f,{.13f,.068f,2.65f},{148,100,61,255});
+        for(float end:{-1.82f,.42f})part(.62f,.27f,end,{.34f,.45f,.069f},steel);
+        part(.87f,1.53f,1.84f,{.09f,1.3f,.93f},{231,231,211,255});
+        part(.81f,2.01f,1.84f,{.06f,.21f,.85f},{42,82,117,255});
+        for(int i=0;i<10;i++)part(.81f,1.81f-i*.082f,1.84f,{.06f,.023f,.75f},steel);
         part(-1.07f,1.56f,3.85f,{.09f,3.12f,.09f},steel);
         part(-1.05f,2.91f,3.85f,{.13f,.45f,.40f},{25,95,147,255});
         part(-1.12f,2.91f,3.85f,{.04f,.25f,.235f},{238,241,232,255});
@@ -1096,8 +1423,15 @@ struct World::Data {
         for(int i=0;i<count;i++) {
             const bool walking=trip.exchanging&&trip.remainingOff==0&&i==count-1;
             const float stride=walking?std::clamp((.40f-trip.exchangeTimer)*2.5f,0.f,1.f):0.f;
-            const float z=-4.15f+i*.91f,x=-.48f+float(i%2)*.31f-stride*2.35f;
-            pedestrian(platform+r*x+forward*z,yaw+1.57f,i+trip.index*11,walking?frameTime*9:0);
+            const float z=-3.96f+i*.94f+random(i+120)*.22f;
+            const float x=-1.29f+random(i+31)*1.04f;
+            const auto waiting=platform+r*x+forward*z;
+            const Point busForward{std::sin(trip.yaw),std::cos(trip.yaw)};
+            const auto door=trip.position+busForward*(trip.bus.cabLength()*.5f-1.06f)
+                            +rightOf(busForward)*(trip.bus.width*.5f+.18f);
+            const auto approach=door-waiting;
+            const float facing=walking?std::atan2(approach.x,approach.z):yaw+1.57f+(random(i+39)-.5f)*1.12f;
+            pedestrian(waiting+approach*stride,facing,i+trip.index*11,walking?frameTime*9:0);
         }
         if(trip.exchanging&&trip.totalOff>trip.remainingOff) {
             for(int i=0;i<std::min(3,trip.totalOff-trip.remainingOff);i++) {
@@ -1132,6 +1466,10 @@ struct World::Data {
         round(h*.751f,0,trip.bus.width-.11f,h*.39f,length-.13f,frame,PaintIvory);
         round(h*.966f,0,trip.bus.width-.071f,.235f,length-.14f,roof,PaintIvory);
         round(h+.099f,-length*.10f,trip.bus.width*.61f,.21f,length*.39f,roof,PaintIvory);
+        for(float z:{-1.f,1.f}){
+            part(0,h+.143f,length*.33f*z,{1.04f,.092f,.74f},frame);
+            part(0,h+.189f,length*.33f*z,{.96f,.077f,.68f},roof,PaintIvory);
+        }
         for(int i=0;i<6;i++)part(0,h+.209f,-length*.19f+i*.145f,{1.14f,.011f,.027f},frame);
         if(cab) {
             part(0,h*.75f,nose-.052f,{trip.bus.width*.852f,h*.336f,.045f},glass,Glass);
@@ -1146,6 +1484,15 @@ struct World::Data {
             part(0,1.02f,-nose+.018f,{trip.bus.width-.155f,.66f,.13f},paint,metal);
             part(0,1.261f,-nose-.056f,{.426f,.13f,.022f},{205,209,187,255});
             part(0,h*.883f,-nose-.01f,{.75f,.252f,.018f},{35,38,38,255});
+            for(int i=0;i<6;i++)part(0,.77f+.046f*i,-nose-.06f,{1.14f,.022f,.033f},frame);
+            part(0,1.13f,-nose-.065f,{1.55f,.019f,.028f},frame);
+            part(0,h*.624f,-nose+.009f,{1.98f,.049f,.052f},frame);
+            for(float side:{-1.f,1.f}){
+                part(side*.83f,h*.77f,-nose+.01f,{.025f,.74f,.042f},frame);
+                part(side*.752f,1.239f,-nose-.07f,{.11f,.039f,.025f},frame);
+                part(side*.88f,.58f,-nose-.06f,{.202f,.076f,.027f},{210,40,31,255});
+                part(side*1.02f,h*.945f,-nose-.034f,{.131f,.074f,.039f},{229,67,40,255});
+            }
         }
         for(const float side:{-1.f,1.f}) {
             if(cab) {
@@ -1215,7 +1562,7 @@ struct World::Data {
                      mark%3==0?Color{134,141,148,255}:shift(frame,.64f),Plain);
             }
         }
-        groundShadow(position+Point{.34f,.23f},floor-.071f,trip.bus.width*1.48f,length*1.13f,yaw,1.f);
+        groundShadow(position+Point{.34f,.23f},floor,trip.bus.width*1.48f,length*1.13f,yaw,1.f);
     }
     void bus(const Trip& trip,float floor) {
         const auto id=std::size_t(&trip.bus-buses.data());
@@ -1291,7 +1638,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         const float reach=28*std::cos(d.viewPitch);
         look=v3(seat+view*reach,eye.y+28*std::sin(d.viewPitch));
     } else {
-        const float elevation=std::clamp(.321f-d.viewPitch,.065f,1.22f);
+        const float elevation=std::clamp(.244f-d.viewPitch,.065f,1.22f);
         const auto center=trip.bus.articulated()?p-forward*3.55f:p;
         const float distance=d.orbitDistance+(trip.bus.articulated()?4.05f:0.f);
         const auto eyeGround=center-view*(distance*std::cos(elevation));
@@ -1307,7 +1654,17 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.cameraUniform,&d.camera.position,SHADER_UNIFORM_VEC3);
     SetShaderValue(d.shader,d.timeUniform,&d.frameTime,SHADER_UNIFORM_FLOAT);
 
+    const auto tail=trip.trailerPosition();
+    const Vector4 poses[]={{p.x,p.z,forward.x,forward.z},
+                           {tail.x,tail.z,std::sin(trip.trailerYaw),std::cos(trip.trailerYaw)}};
+    const Vector4 dimensions{trip.bus.cabLength()*.5f,trip.bus.trailerLength()*.5f,
+                             trip.bus.width*.5f,trip.bus.height};
+    SetShaderValueV(d.shader,d.poseUniform,poses,SHADER_UNIFORM_VEC4,2);
+    SetShaderValue(d.shader,d.busSizeUniform,&dimensions,SHADER_UNIFORM_VEC4);
+    const auto nearPlane=rlGetCullDistanceNear(),farPlane=rlGetCullDistanceFar();
+    rlSetClipPlanes(.20,2100.);
     BeginMode3D(d.camera);
+    rlSetClipPlanes(nearPlane,farPlane);
     rlDisableBackfaceCulling();
     auto visible=[&](const ChunkMesh& chunk){
         const Point offset{(chunk.x+.5f)*tileSize-p.x,(chunk.z+.5f)*tileSize-p.z};
@@ -1334,6 +1691,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const float still=0;
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))d.vehicle(car);
+    d.landmarkNames(p,signFont);
     if(stopVisible)d.canopy(trip);
     if(d.cameraMode!=1)d.bus(trip,d.driveHeight);
     rlEnableBackfaceCulling();

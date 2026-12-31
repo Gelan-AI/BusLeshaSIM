@@ -129,7 +129,10 @@ Traffic::Traffic(const Map& map,const Route& route):map_(map),route_(route),patt
         for(int x=grid(bounds.left-4);x<=grid(bounds.right+4);x++)for(int z=grid(bounds.top-4);z<=grid(bounds.bottom+4);z++)
             staticCells[key(x,z)].push_back(&item);
     }
-    for(const auto& item:map_.props)staticCells[key(grid(item.points.front().x),grid(item.points.front().z))].push_back(&item);
+    for(const auto& item:map_.props) {
+        if(item.kind==2)continue; // Painted pedestrian crossings
+        staticCells[key(grid(item.points.front().x),grid(item.points.front().z))].push_back(&item);
+    }
     for(const auto& way:map_.localRoads) {
         if(way.kind<2||way.kind>5||way.points.size()<2||way.detail)continue;
         if(!way.bounds.touches({route_.bounds.left-160,route_.bounds.top-160,route_.bounds.right+160,route_.bounds.bottom+160}))continue;

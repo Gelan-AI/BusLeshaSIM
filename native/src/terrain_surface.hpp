@@ -10,6 +10,7 @@ public:
     explicit GroundMask(Bounds bounds);
     void polygon(std::span<const Point> vertices,Ground material);
     void road(Point a,Point b,float halfWidth,Ground material);
+    void laneLine(Point a,Point b);
     void stripe(Point a,Point b,float halfWidth);
     const std::vector<std::uint8_t>& bytes() const { return pixels; }
 private:

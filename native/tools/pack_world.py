@@ -88,9 +88,13 @@ def buildings(detailed, files):
                 extras[node.get('id')] = (0, 0, number(tags.get('height'), 8), [point])
             if tags.get('highway') == 'street_lamp':
                 extras[node.get('id')] = (1, 0, 8, [point])
+            if tags.get('highway') == 'crossing' and tags.get('crossing') != 'unmarked':
+                extras[node.get('id')] = (2, 0, 0, [point])
         for way in root.iter('way'):
             tags = {t.get('k'): t.get('v') for t in way.iter('tag')}
             category = tags.get('building')
+            if way.get('id') == '34329986' and tags.get('amenity') == 'fountain':
+                category = 'theatre_fountain'
             if not category or category == 'no':
                 continue
             pts = [nodes.get(p.get('ref')) for p in way.iter('nd')]
@@ -110,6 +114,12 @@ def buildings(detailed, files):
                 style = 4
             if name in {'Новокузнецк', 'Вокзал Новокузнецк', 'Железнодорожный вокзал'} and area > 550:
                 style = 5
+            if name == 'Новокузнецкий драматический театр':
+                style = 6
+            if style == 0 and tags.get('addr:street') in {'проспект Металлургов', 'проспект Курако'}:
+                style = 1
+            if category == 'theatre_fountain':
+                style = 7
             levels = number(tags.get('building:levels'), 0)
             height = number(tags.get('height'), levels * 3.05 + .7 if levels else 0)
             real[way.get('id')] = (style, 0, max(0, min(height, 160)), pts)
