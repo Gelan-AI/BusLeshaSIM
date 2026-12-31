@@ -13,7 +13,8 @@ ORIGIN = (87.135, 53.765)
 Z = 11
 METERS = 111195.0
 X_SCALE = METERS * math.cos(math.radians(ORIGIN[1]))
-GRID = (-9500, -18800, 32, 950, 820)
+# Extend the existing sampling grid west to Listvyagi and south past Sosnovy Log.
+GRID = (-15516, -18800, 32, 1138, 970)
 ROAD_WIDTH = (1.4, 5.4, 7.3, 9.3, 13.2, 16.3, 4)
 ROAD_KIND = {'motorway': 5, 'trunk': 5, 'primary': 5, 'secondary': 4,
              'tertiary': 3, 'residential': 2, 'unclassified': 2, 'living_street': 1, 'service': 1}

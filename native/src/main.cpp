@@ -284,7 +284,7 @@ class Game {
     Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
     std::unique_ptr<Trip> trip;
     std::unique_ptr<Traffic> traffic;
-    int selected=0,model=0,scroll=0;
+    int selected=0,model=0,scroll=0,routeScroll=0;
     DayPhase phase=DayPhase::Day;
     bool stopList=false,highGraphics=true,mouseLook=false,cursorCaptured=false;
     bool toggleFullscreen=false;
@@ -571,10 +571,24 @@ public:
                 phase=DayPhase(i);
 
         ui.text("Маршрут",44,289,23,white,true);
-        ui.text(std::to_string(map.routes.size())+" маршрутов",327,295,14,quiet);
-        for(int i=0;i<int(map.routes.size());i++) {
+        constexpr int visibleRoutes=8;
+        const int routeCount=int(map.routes.size());
+        const int lastRouteScroll=std::max(0,routeCount-visibleRoutes);
+        if(lastRouteScroll>0) {
+            const bool canScroll=screen==Screen::Dispatch;
+            if(canScroll&&ui.over({43,320,373,visibleRoutes*28.f}))
+                routeScroll=std::clamp(routeScroll-int(GetMouseWheelMove()),0,lastRouteScroll);
+            if(ui.button({346,285,32,28},"‹",false,canScroll&&routeScroll>0))
+                routeScroll=std::max(0,routeScroll-visibleRoutes);
+            if(ui.button({384,285,32,28},"›",false,canScroll&&routeScroll<lastRouteScroll))
+                routeScroll=std::min(lastRouteScroll,routeScroll+visibleRoutes);
+        }
+        const int endRoute=std::min(routeScroll+visibleRoutes,routeCount);
+        ui.center(std::to_string(routeScroll+1)+"–"+std::to_string(endRoute)+" из "+
+                  std::to_string(routeCount),299,294,14,quiet);
+        for(int i=routeScroll;i<endRoute;i++) {
             const auto& route=map.routes[i];
-            Rectangle r{43,320+i*28.f,373,26};
+            Rectangle r{43,320+(i-routeScroll)*28.f,373,26};
             const bool active=i==selected;
             panel(r,active?greenish:ui.over(r)?Color{42,54,60,255}:surface,active?Color{117,148,72,255}:outline,7);
             roundBox({r.x+7,r.y+3,42,20},active?lime:Color{43,54,63,255},6);

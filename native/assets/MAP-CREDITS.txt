@@ -14,6 +14,10 @@ https://wikiroutes.info/novokuznetsk?routes=34976
 https://wikiroutes.info/novokuznetsk?routes=68852
 https://wikiroutes.info/novokuznetsk?routes=15556
 https://wikiroutes.info/novokuznetsk?routes=15519
+https://wikiroutes.info/novokuznetsk?routes=68854
+https://wikiroutes.info/novokuznetsk?routes=15535
+https://wikiroutes.info/novokuznetsk?routes=68861
+https://wikiroutes.info/novokuznetsk?routes=68851
 The game uses OSRM-reconstructed geometry between published stops.
 
 Elevation tiles from the publicly available Mapzen Terrain Tiles dataset.

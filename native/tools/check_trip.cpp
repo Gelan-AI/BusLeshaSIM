@@ -11,8 +11,9 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==8&&buses.size()==11);
-    assert(std::any_of(map.routes.begin(),map.routes.end(),[](const Route& route){return route.number=="66";}));
+    assert(map.routes.size()==12&&buses.size()==11);
+    for (const char* number : {"8","23","66","67","91"})
+        assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
     {
         Trip manual(map.routes.front(),buses[0]);
         const float initial=manual.yaw;
@@ -59,6 +60,9 @@ int main(int argc,char** argv) {
 
     std::size_t served=0,stops=0;
     for(const auto& route:map.routes) {
+        const auto& terrain=map.terrain;
+        assert(route.bounds.left>=terrain.x&&route.bounds.right<=terrain.x+(terrain.width-1)*terrain.step);
+        assert(route.bounds.top>=terrain.z&&route.bounds.bottom<=terrain.z+(terrain.height-1)*terrain.step);
         stops+=route.stops.size();
         for(const auto& bus:buses) {
             Trip trip(route,bus);
