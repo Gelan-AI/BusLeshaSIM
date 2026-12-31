@@ -56,8 +56,10 @@ struct UI {
     }
     ~UI(){UnloadFont(regular);UnloadFont(bold);}
     void capture() {
-        scale=std::min(GetScreenWidth()/uiW,GetScreenHeight()/uiH);
-        offset={(GetScreenWidth()-uiW*scale)*.5f,(GetScreenHeight()-uiH*scale)*.5f};
+        const int width=std::max(1,GetScreenWidth());
+        const int height=std::max(1,GetScreenHeight());
+        scale=std::min(width/uiW,height/uiH);
+        offset={(width-uiW*scale)*.5f,(height-uiH*scale)*.5f};
         camera={offset,{0,0},0,scale};
         mouse=GetScreenToWorld2D(GetMousePosition(),camera);
         hit=IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
@@ -256,6 +258,7 @@ class Game {
     std::unique_ptr<Traffic> traffic;
     int selected=0,model=0,scroll=0;
     bool stopList=false,highGraphics=true,mouseLook=false,cursorCaptured=false;
+    bool toggleFullscreen=false;
     Point navigator{1e6f,1e6f};
     int lastAnnouncement=-1, lastArrival=-1;
     unsigned seenCrash=0;
@@ -309,7 +312,7 @@ public:
         std::array<bool,512> keys{};
         while(const int key=GetKeyPressed())if(key>0&&key<int(keys.size()))keys[key]=true;
         const auto pressed=[&](int key){return keys[key];};
-        if(pressed(KEY_F11))ToggleBorderlessWindowed();
+        if(pressed(KEY_F11))toggleFullscreen=true;
         if(pressed(KEY_F2)) {
             highGraphics=!highGraphics;
             if(trip)say(highGraphics?"Динамические тени включены":"Динамические тени выключены");
@@ -351,10 +354,15 @@ public:
         else say("Остановитесь и закройте двери для смены передачи");
     }
     void update(float dt) {
+        controls();
+        const bool changingFullscreen=toggleFullscreen;
+        if(changingFullscreen){
+            toggleFullscreen=false;
+            ToggleBorderlessWindowed();
+        }
         ui.capture();
         const bool previouslyCaptured=cursorCaptured;
-        if(cursorCaptured)ui.hit=false;
-        controls();
+        if(cursorCaptured||changingFullscreen)ui.hit=false;
         syncCursor();
         if((cursorCaptured&&previouslyCaptured)||
            (screen==Screen::Trip&&!cursorCaptured&&IsMouseButtonDown(MOUSE_BUTTON_RIGHT)))
@@ -415,7 +423,7 @@ public:
         ui.text("НКЗ.ТРАНЗИТ",101,16,24,white,true);
         ui.text("АВТОБУСНЫЙ СИМУЛЯТОР",102,45,11,muted,true);
         ui.center("НОВОКУЗНЕЦК  ·  КЕМЕРОВСКАЯ ОБЛАСТЬ",uiW/2,30,14,muted,true);
-        if(ui.button({1210,17,157,42},"Полный экран")&&screen==Screen::Dispatch)ToggleBorderlessWindowed();
+        if(ui.button({1210,17,157,42},"Полный экран")&&screen==Screen::Dispatch)toggleFullscreen=true;
         if(ui.button({1379,17,178,42},"Управление")&&screen==Screen::Dispatch){prior=screen;screen=Screen::Help;}
 
         DrawCircle(49,113,4,lime);
@@ -637,7 +645,13 @@ public:
 
 int main() {
     SetTraceLogLevel(LOG_WARNING);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|FLAG_MSAA_4X_HINT|FLAG_WINDOW_HIGHDPI);
+    unsigned int flags=FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT|FLAG_MSAA_4X_HINT;
+#ifndef _WIN32
+    // On Windows, GLFW already reports client pixels. Raylib's extra HiDPI scale
+    // is set at startup and can get out of sync with the client area on resize.
+    flags|=FLAG_WINDOW_HIGHDPI;
+#endif
+    SetConfigFlags(flags);
     InitWindow(1360,765,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
     SetWindowMinSize(960,540);
     SetExitKey(KEY_NULL);
