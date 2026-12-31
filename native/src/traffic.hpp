@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <deque>
 #include <span>
+#include <optional>
 #include <unordered_map>
 
 enum class VehicleKind { Hatchback, Sedan, Crossover, Van, Truck, CityBus, Motorcycle, Patrol,
@@ -21,6 +22,8 @@ struct Vehicle {
     int direction{1};
     const Feature* road{};
     float roadStart{}, roadLength{};
+    float departure{};
+    Point departureTarget{};
     bool braking{};
     bool patrol() const { return kind==VehicleKind::Patrol; }
 };
@@ -57,12 +60,17 @@ struct TrafficNoise {
     unsigned id{};
     float pan{};
 };
+struct PoliceOfficer {
+    Point position{};
+    float yaw{},step{};
+    bool writing{};
+};
 
 class World;
 
 class Traffic {
 public:
-    enum class Police { None, EnRoute, Following };
+    enum class Police { None, EnRoute, Following, Checking };
     static constexpr unsigned patrolLimit=7;
     static constexpr float patrolWreckLifetime=18.f;
     Traffic(const Map& map,const Route& route);
@@ -77,6 +85,10 @@ public:
     Point stopFootway(const Trip& trip,Point desired) const;
     std::size_t audible(Point ear,std::span<TrafficNoise> output,float listenerHeading=0.f) const;
     unsigned violations() const { return citationCount; }
+    unsigned lastFine() const {return fine;}
+    unsigned tickets() const {return ticketCount;}
+    const PoliceOfficer* officer() const {return inspection?&inspection->officer:nullptr;}
+    unsigned inspectionCar() const {return inspection?inspection->patrol:0u;}
     Violation latestViolation() const { return citation; }
     const Crash& latestCrash()const{return recent;}
 private:
@@ -95,6 +107,7 @@ private:
     std::vector<bool> crossingOccupied;
     float peopleTimer{};
     unsigned nextVehicleId{},citationCount{};
+    unsigned fine{},ticketCount{};
     Violation citation=Violation::None;
     void cite(Violation reason);
     void updatePeople(const Trip& trip,float dt);
@@ -104,6 +117,16 @@ private:
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};
     Police policeState=Police::None;
+    struct Inspection {
+        PoliceOfficer officer;
+        std::array<Point,4> walk{};
+        Point busPosition{};
+        unsigned patrol{};
+        int next{},last{};
+        float paperwork{};
+        bool returning{};
+    };
+    std::optional<Inspection> inspection;
     Point lastCheck{1e6f,1e6f}, lastPlayer{1e6f,1e6f};
     unsigned serial{};
     void seedTraffic(float progress);
@@ -113,6 +136,9 @@ private:
     void position(Vehicle& car) const;
     void move(Vehicle& car,const Trip& trip,float dt);
     void patrol(const Trip& trip,float dt);
+    std::optional<Point> roadside(const Trip& trip) const;
+    void startInspection(const Trip& trip,const Vehicle& car);
+    void updateInspection(const Trip& trip,float dt);
     void obstacles(Trip& trip);
     void wreckContacts();
     bool resolve(Trip& trip, Body other, Vehicle* vehicle);

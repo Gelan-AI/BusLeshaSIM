@@ -77,9 +77,51 @@ int main(int argc,char** argv) {
     std::array<TrafficNoise,32> sources{};
     const auto heard=traffic.audible(trip.position,sources);
     assert(std::any_of(sources.begin(),sources.begin()+heard,[](auto source){return source.siren>.23f;}));
-    for(int i=0;i<700&&traffic.police()!=Traffic::Police::None;i++)traffic.update(trip,.031f);
-    assert(traffic.police()==Traffic::Police::None);
-    std::cout<<"Oriented collision, impulse, damage, dispatch delay, pursuit and pull-over passed\n";
+    std::cout<<"Oriented collision, impulse, damage, dispatch delay and pursuit passed\n";
+
+    Map checkpoint(resources.read("novokuznetsk.nkz"));
+    checkpoint.roads.clear();
+    checkpoint.extraRoads.clear();
+    checkpoint.buildings.clear();
+    checkpoint.walkways.clear();
+    checkpoint.localRoads={{3,0,0,{{0,-340},{0,1600}},{0,-340,0,1600}}};
+    checkpoint.props={{3,0,0,{{0,100}},{0,100,0,100}}};
+    Route straight;
+    straight.number="66";straight.shape={{0,-340},{0,1600}};straight.distances={0.f,1940.f};
+    straight.stops={{"A",0,{0,-340},{-6,-340}},{"B",1940,{0,1600},{-6,1600}}};
+    Traffic patrol(checkpoint,straight);
+    Trip driver(straight,buses[0]);
+    assert(patrol.crossings().size()==1&&patrol.crossings().front().controlled);
+    driver.elapsed=65.f-patrol.crossings().front().phase;
+    driver.position={0,100.f-driver.bus.cabLength()*.48f};
+    driver.yaw=0.f;driver.speed=4.f;driver.progress=435.f;
+    patrol.update(driver,.02f);
+    assert(patrol.violations()==1);
+    driver.position={-1.6f,134.f};driver.progress=474.f;driver.speed=0.f;
+    for(int i=0;i<1100;++i){driver.speed=0.f;patrol.update(driver,.03f);}
+    assert(patrol.police()==Traffic::Police::Following&&patrol.officer()==nullptr&&patrol.tickets()==0);
+    driver.position={-6.1f,139.f};driver.progress=479.f;
+    bool walking=false,writing=false,returning=false;
+    for(int i=0;i<1800&&patrol.police()!=Traffic::Police::None;++i) {
+        driver.speed=0.f;
+        patrol.update(driver,.03f);
+        if(const auto* officer=patrol.officer()) {
+            walking=walking||officer->step>0.f;
+            writing=writing||officer->writing;
+            returning=returning||(patrol.tickets()>0&&officer->step>0.f);
+        }
+    }
+    assert(walking&&writing&&returning&&patrol.tickets()==1&&patrol.lastFine()>=500);
+    assert(patrol.violations()==0&&patrol.police()==Traffic::Police::None&&patrol.activePatrols()==0);
+    const auto leaving=std::find_if(patrol.all().begin(),patrol.all().end(),[](const Vehicle& v){return v.departure>0.f;});
+    assert(leaving!=patrol.all().end());
+    const Point departure=leaving->position;
+    const unsigned carId=leaving->audioId;
+    for(int i=0;i<100;++i)patrol.update(driver,.03f);
+    assert(std::any_of(patrol.all().begin(),patrol.all().end(),[&](const Vehicle& v){
+        return v.audioId==carId&&length(v.position-departure)>6.f;
+    }));
+    std::cout<<"Roadside inspection, officer walk, fine, patrol departure and violation reset passed\n";
 
     auto obstacle=std::find_if(map.props.begin(),map.props.end(),[](auto& feature){return feature.kind==0;});
     if(obstacle!=map.props.end()) {

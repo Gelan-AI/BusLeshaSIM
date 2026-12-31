@@ -26,17 +26,20 @@ in vec2 fragTexCoord;
 uniform sampler2D texture0;
 uniform vec3 skyView;
 uniform float skyRain;
+uniform vec2 skyMode;
 out vec4 finalColor;
 void main() {
     vec2 screen=(vec2(fragTexCoord.x,1.0-fragTexCoord.y)*2.0-1.0)*0.55431;
     float pitch=skyView.y;
     vec3 ray=normalize(vec3(screen.x*skyView.z,
         sin(pitch)+screen.y*cos(pitch), cos(pitch)-screen.y*sin(pitch)));
-    float u=0.5+(skyView.x-atan(ray.x,ray.z))/6.2831853;
+    float u=0.5+(skyView.x-atan(ray.x,ray.z))/6.2831853+skyMode.y;
     float v=0.5-asin(ray.y)/3.14159265;
     vec3 sky=texture(texture0,vec2(u,clamp(v,0.0,0.503))).rgb;
     float luminance=dot(sky,vec3(0.2126,0.7152,0.0722));
-    vec3 overcast=mix(vec3(0.32,0.37,0.43),vec3(0.65,0.70,0.74),luminance);
+    vec3 dim=skyMode.x>1.5?vec3(.07,.10,.17):skyMode.x>.5?vec3(.27,.20,.24):vec3(.32,.37,.43);
+    vec3 bright=skyMode.x>1.5?vec3(.17,.21,.32):skyMode.x>.5?vec3(.65,.48,.44):vec3(.65,.70,.74);
+    vec3 overcast=mix(dim,bright,luminance);
     finalColor=vec4(mix(sky,overcast,min(1.0,skyRain*1.35)),1.0);
 }
 )GLSL";
@@ -70,7 +73,7 @@ struct UI {
         std::vector<int> chars;
         for(int i=32;i<127;i++)chars.push_back(i);
         for(int i=0x400;i<0x460;i++)chars.push_back(i);
-        for(int i:{0xAB,0xBB,0xB0,0xB7,0x2013,0x2014,0x2116,0x2192,0x2190,0x2191,0x2193,0x2026,0x25B6,0x2039,0x203A,0x2212,0x2299,0x2161})chars.push_back(i);
+        for(int i:{0xAB,0xBB,0xB0,0xB7,0x2013,0x2014,0x20BD,0x2116,0x2192,0x2190,0x2191,0x2193,0x2026,0x25B6,0x2039,0x203A,0x2212,0x2299,0x2161})chars.push_back(i);
         regular=root.font("noto.ttf",58,chars.data(),int(chars.size()));
         bold=root.font("noto-bold.ttf",66,chars.data(),int(chars.size()));
         if(regular.texture.id!=GetFontDefault().texture.id)SetTextureFilter(regular.texture,TEXTURE_FILTER_BILINEAR);
@@ -273,19 +276,21 @@ class Game {
     World world;
     GameAudio audio;
     std::array<Texture2D,buses.size()> pictures{};
-    Texture2D skyTexture{},skyPanorama{},cabTexture{};
+    std::array<Texture2D,3> skies{};
+    Texture2D cabTexture{};
     Shader skyShader{};
-    int skyView=-1,skyRain=-1;
+    int skyView=-1,skyRain=-1,skyMode=-1;
     RenderTexture2D minimap{};
     Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
     std::unique_ptr<Trip> trip;
     std::unique_ptr<Traffic> traffic;
     int selected=0,model=0,scroll=0;
+    DayPhase phase=DayPhase::Day;
     bool stopList=false,highGraphics=true,mouseLook=false,cursorCaptured=false;
     bool toggleFullscreen=false;
     Point navigator{1e6f,1e6f};
     int lastArrival=-1;
-    unsigned notedViolations{};
+    unsigned notedViolations{},seenTickets{};
     float rain{},rainTarget{},weatherTime{},nextWeather{},patrolCall{};
     float rainClock{};
     unsigned seenCrash=0;
@@ -301,21 +306,23 @@ public:
             viewDistance=650;
         }
         for(std::size_t i=0;i<buses.size();i++) {
-            pictures[i]=assets.texture(buses[i].photo);
-            SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
+            if(buses[i].photo[0])pictures[i]=assets.texture(buses[i].photo);
+            if(pictures[i].id)SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
         }
         cabTexture=assets.texture("cab.png");
         GenTextureMipmaps(&cabTexture);
         SetTextureFilter(cabTexture,TEXTURE_FILTER_TRILINEAR);
-        skyTexture=assets.texture("sky.jpg");
-        SetTextureFilter(skyTexture,TEXTURE_FILTER_BILINEAR);
-        skyPanorama=assets.texture("sky-panorama.jpg");
-        if(skyPanorama.id) {
-            SetTextureFilter(skyPanorama,TEXTURE_FILTER_BILINEAR);
-            SetTextureWrap(skyPanorama,TEXTURE_WRAP_REPEAT);
+        const char* skyFiles[]={"sky-panorama.jpg","sky-sunset.jpg","sky-night.jpg"};
+        for(std::size_t i=0;i<skies.size();++i) {
+            skies[i]=assets.texture(skyFiles[i]);
+            SetTextureFilter(skies[i],TEXTURE_FILTER_BILINEAR);
+            SetTextureWrap(skies[i],TEXTURE_WRAP_REPEAT);
+        }
+        if(skies[0].id) {
             skyShader=LoadShaderFromMemory(nullptr,skyFragment);
             skyView=GetShaderLocation(skyShader,"skyView");
             skyRain=GetShaderLocation(skyShader,"skyRain");
+            skyMode=GetShaderLocation(skyShader,"skyMode");
         }
         minimap=LoadRenderTexture(384,290);
         SetTextureFilter(minimap.texture,TEXTURE_FILTER_BILINEAR);
@@ -324,17 +331,17 @@ public:
     ~Game(){
         for(auto& t:pictures)if(t.id)UnloadTexture(t);
         UnloadTexture(cabTexture);
-        UnloadTexture(skyTexture);
-        if(skyPanorama.id)UnloadTexture(skyPanorama);
+        for(const auto& sky:skies)if(sky.id)UnloadTexture(sky);
         if(skyView>=0)UnloadShader(skyShader);
         UnloadRenderTexture(minimap);
     }
     void say(std::string message) {toast=std::move(message);toastTime=2.6f;}
     void go() {
         trip=std::make_unique<Trip>(map.routes[selected],buses[model]);screen=Screen::Trip;
+        trip->headlights=phase==DayPhase::Night;
         mouseLook=true;
         traffic=std::make_unique<Traffic>(map,trip->route);
-        lastArrival=-1;seenCrash=0;notedViolations=0;patrolCall=0;
+        lastArrival=-1;seenCrash=0;notedViolations=0;seenTickets=0;patrolCall=0;
         rain=rainTarget=GetRandomValue(0,99)<28?.72f:0.f;
         weatherTime=rainClock=0.f;
         nextWeather=float(GetRandomValue(100,260));previousPolice=Traffic::Police::None;
@@ -464,8 +471,12 @@ public:
             if(notedViolations!=traffic->violations()) {
                 notedViolations=traffic->violations();
                 const auto reason=traffic->latestViolation();
-                say(reason==Violation::Pedestrian?"Наезд на пешехода":
+                if(notedViolations)say(reason==Violation::Pedestrian?"Наезд на пешехода":
                     reason==Violation::RedLight?"Проезд на красный свет":"Столкновение с транспортом");
+            }
+            if(seenTickets!=traffic->tickets()) {
+                seenTickets=traffic->tickets();
+                say("Выписан штраф  "+std::to_string(traffic->lastFine())+" ₽");
             }
             patrolCall=std::max(0.f,patrolCall-dt);
             if(notedViolations>=3&&traffic->police()==Traffic::Police::Following&&patrolCall<=0) {
@@ -478,7 +489,8 @@ public:
             }
             if(previousPolice!=traffic->police()) {
                 if(traffic->police()==Traffic::Police::Following)say("Патруль следует за автобусом");
-                else if(previousPolice==Traffic::Police::Following)say("Патруль завершил проверку");
+                else if(previousPolice==Traffic::Police::Checking&&traffic->police()==Traffic::Police::None)
+                    say("Проверка завершена. Нарушения сброшены");
                 previousPolice=traffic->police();
             }
         }
@@ -494,24 +506,28 @@ public:
             EndTextureMode();
         }
     }
-    void sky()const{
+    void sky(const Camera3D& camera)const{
         int w=GetScreenWidth(),h=GetScreenHeight();
+        const auto id=std::size_t(phase);
         if(skyView>=0) {
-            const Vector3 view{world.viewHeading(trip->yaw),world.viewElevation(),float(w)/float(h)};
+            const auto forward=Vector3Subtract(camera.target,camera.position);
+            const Vector3 view{std::atan2(forward.x,forward.z),
+                               std::atan2(forward.y,std::hypot(forward.x,forward.z)),float(w)/float(h)};
+            constexpr std::array<float,3> panoramaShift{0.f,.336f,0.f};
+            const Vector2 mode{float(id),panoramaShift[id]};
+            const auto panorama=skies[id];
             SetShaderValue(skyShader,skyView,&view,SHADER_UNIFORM_VEC3);
             SetShaderValue(skyShader,skyRain,&rain,SHADER_UNIFORM_FLOAT);
+            SetShaderValue(skyShader,skyMode,&mode,SHADER_UNIFORM_VEC2);
             BeginShaderMode(skyShader);
-            DrawTexturePro(skyPanorama,{0,0,float(skyPanorama.width),float(skyPanorama.height)},
+            DrawTexturePro(panorama,{0,0,float(panorama.width),float(panorama.height)},
                            {0,0,float(w),float(h)},{0,0},0,WHITE);
             EndShaderMode();
             return;
         }
-        DrawRectangleGradientV(0,0,w,h,{94,150,194,255},{200,217,217,255});
-        if(skyTexture.id) {
-            const float shift=(.5f+.5f*std::sin(world.viewHeading(trip->yaw)))*skyTexture.width*.18f;
-            DrawTexturePro(skyTexture,{shift,0,skyTexture.width*.82f,float(skyTexture.height)},
-                           {0,0,float(w),float(h)*.69f},{0,0},0,WHITE);
-        }
+        constexpr Color top[]={{94,150,194,255},{59,57,98,255},{8,14,34,255}};
+        constexpr Color horizon[]={{200,217,217,255},{232,136,83,255},{39,49,73,255}};
+        DrawRectangleGradientV(0,0,w,h,top[id],horizon[id]);
         if(rain>.01f)DrawRectangleGradientV(0,0,w,int(h*.75f),
             alpha({62,71,85,255},int(194*rain)),alpha({110,123,136,255},int(145*rain)));
     }
@@ -549,21 +565,24 @@ public:
         ui.text("ДИСПЕТЧЕРСКАЯ",62,103,15,lime,true);
         ui.text("На линию",41,126,60,white,true);
         ui.text("Выберите маршрут и автобус,",44,207,18,muted);
-        ui.text("чтобы выйти в рейс по Новокузнецку.",44,233,18,muted);
+        constexpr const char* times[]{"День","Вечер","Ночь"};
+        for(int i=0;i<3;++i)
+            if(ui.button({43+i*126.f,243,120,31},times[i],phase==DayPhase(i))&&screen==Screen::Dispatch)
+                phase=DayPhase(i);
 
         ui.text("Маршрут",44,289,23,white,true);
         ui.text(std::to_string(map.routes.size())+" маршрутов",327,295,14,quiet);
         for(int i=0;i<int(map.routes.size());i++) {
             const auto& route=map.routes[i];
-            Rectangle r{43,322+i*38.f,373,34};
+            Rectangle r{43,320+i*28.f,373,26};
             const bool active=i==selected;
             panel(r,active?greenish:ui.over(r)?Color{42,54,60,255}:surface,active?Color{117,148,72,255}:outline,7);
-            roundBox({r.x+7,r.y+4,42,26},active?lime:Color{43,54,63,255},6);
-            ui.center(route.number,r.x+28,r.y+6,18,active?ink:white,true);
+            roundBox({r.x+7,r.y+3,42,20},active?lime:Color{43,54,63,255},6);
+            ui.center(route.number,r.x+28,r.y+4,15,active?ink:white,true);
             const auto directions=route.start+" – "+route.end;
             const float size=std::min(16.f,16.f*296.f/std::max(1.f,ui.width(directions,16,true)));
-            ui.text(directions,r.x+57,r.y+8,size,white,true);
-            if(active)DrawCircle(int(r.x+r.width-13),int(r.y+17),3.4f,lime);
+            ui.text(directions,r.x+57,r.y+4,size,white,true);
+            if(active)DrawCircle(int(r.x+r.width-13),int(r.y+13),3.4f,lime);
             if(ui.over(r)&&ui.hit&&screen==Screen::Dispatch)select(i);
         }
 
@@ -582,7 +601,7 @@ public:
         DrawRectangleGradientH(44,600,183,148,{24,30,28,255},{24,30,28,0});
         DrawRectangleGradientV(44,683,371,64,{20,25,24,0},{20,25,24,249});
         for(int i=0;i<int(buses.size());i++) {
-            const Vector2 dot{273+i*17.f,732};
+            const Vector2 dot{393.f-(buses.size()-1-i)*15.f,732};
             const bool hover=ui.over({dot.x-8,dot.y-9,16,18});
             DrawCircleV(dot,hover?5.f:4.f,i==model?lime:hover?white:quiet);
             if(hover&&ui.hit&&screen==Screen::Dispatch)model=i;
@@ -687,7 +706,8 @@ public:
         ui.center(std::to_string(int(trip->speed*3.6f+.5f)),80,734,51,lime,true);
         ui.center(std::string(trip->reverse?"R":"D")+"  /  "+std::to_string(int(trip->limit()))+" КМ/Ч",80,798,12,muted,true);
         if(trip->headlights)ui.text("Фары включены",26,692,15,white,true);
-        if(notedViolations>0)ui.text("Нарушения  "+std::to_string(notedViolations),1205,179,16,white,true);
+        if(notedViolations>0||seenTickets)ui.text("Нарушения  "+std::to_string(notedViolations),1205,179,16,white,true);
+        if(seenTickets)ui.text("Последний штраф  "+std::to_string(traffic->lastFine())+" ₽",1205,203,15,muted);
         if(trip->missed) {
             panel({535,79,530,43},{116,46,24,237},{218,115,74,255},8);
             ui.center("Пропущена остановка · "+trip->stop().name,800,88,18,white,true);
@@ -701,9 +721,11 @@ public:
             const Rectangle response{1203,85,374,83};
             panel(response,alpha(back,238),{96,118,144,255},9);
             DrawCircle(1221,108,4,traffic->police()==Traffic::Police::Following?Color{92,176,248,255}:Color{245,181,99,255});
-            ui.text(traffic->police()==Traffic::Police::EnRoute?"ПАТРУЛЬ НАПРАВЛЕН":"ПАТРУЛЬ СЛЕДУЕТ ЗА ВАМИ",1234,98,15,white,true);
+            ui.text(traffic->police()==Traffic::Police::EnRoute?"ПАТРУЛЬ НАПРАВЛЕН":
+                    traffic->police()==Traffic::Police::Checking?"ПРОВЕРКА ДОКУМЕНТОВ":"ПАТРУЛЬ СЛЕДУЕТ ЗА ВАМИ",1234,98,15,white,true);
             ui.text(traffic->police()==Traffic::Police::EnRoute?"Прибытие через "+std::to_string(int(std::ceil(traffic->eta())))+" с":
-                    "Патрулей в погоне "+std::to_string(traffic->activePatrols())+" / "+std::to_string(Traffic::patrolLimit),1220,125,17,muted);
+                    traffic->police()==Traffic::Police::Checking?"Оставайтесь на месте":
+                    "Прижмитесь к обочине   "+std::to_string(traffic->activePatrols())+" / "+std::to_string(Traffic::patrolLimit),1220,125,17,muted);
         }
 
         panel({1307,676,270,171},alpha(back,243),{81,99,103,255},9);
@@ -774,8 +796,10 @@ public:
     void draw(float dt){
         BeginDrawing();ClearBackground(back);
         if(trip){
-            sky();
-            world.draw(*trip,*traffic,screen==Screen::Trip?dt:0,viewDistance,ui.bold,highGraphics,rain);
+            const float step=screen==Screen::Trip?dt:0.f;
+            const auto camera=world.prepareView(*trip,step);
+            sky(camera);
+            world.draw(*trip,*traffic,step,viewDistance,ui.bold,highGraphics,rain,phase);
             rainOverlay();
         }
         ui.begin();

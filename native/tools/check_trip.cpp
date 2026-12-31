@@ -11,7 +11,8 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==6&&buses.size()==8);
+    assert(map.routes.size()==8&&buses.size()==11);
+    assert(std::any_of(map.routes.begin(),map.routes.end(),[](const Route& route){return route.number=="66";}));
     {
         Trip manual(map.routes.front(),buses[0]);
         const float initial=manual.yaw;

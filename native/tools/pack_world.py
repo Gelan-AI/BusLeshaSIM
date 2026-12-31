@@ -17,9 +17,11 @@ GRID = (-9500, -18800, 32, 950, 820)
 ROAD_WIDTH = (1.4, 5.4, 7.3, 9.3, 13.2, 16.3, 4)
 ROAD_KIND = {'motorway': 5, 'trunk': 5, 'primary': 5, 'secondary': 4,
              'tertiary': 3, 'residential': 2, 'unclassified': 2, 'living_street': 1, 'service': 1}
-LANDMARKS = {'37030524': 8, '619066812': 9, '539348867': 10, '68864302': 11, '78388978': 12}
+LANDMARKS = {'37030524': 8, '619066812': 9, '539348867': 10, '68864302': 11, '78388978': 12,
+             '81610197': 14, '89534076': 15, '89534078': 15}
 FURNITURE = {'bench': 4, 'waste_basket': 5, 'bicycle_parking': 6, 'telephone': 7,
-             'recycling': 17, 'drinking_water': 19, 'vending_machine': 20}
+             'recycling': 17, 'drinking_water': 19, 'vending_machine': 20,
+             'waste_disposal': 27, 'waste_transfer_station': 27}
 
 
 def world(lon, lat):
@@ -119,6 +121,14 @@ def buildings(detailed, files):
             names[key] = (name, point, theme)
 
     def object_kind(tags):
+        if tags.get('shop') in {'kiosk','newsagent'}:
+            return 13
+        if tags.get('tourism') == 'information' and tags.get('information') in {'board','map'}:
+            return 28
+        if tags.get('amenity') == 'shelter' and tags.get('shelter_type') not in {'public_transport','picnic_shelter'}:
+            return 29
+        if tags.get('advertising') in {'column','board','billboard'}:
+            return 30
         if tags.get('amenity') in FURNITURE:
             return FURNITURE[tags['amenity']]
         if tags.get('historic') in {'memorial','monument'}:
@@ -199,7 +209,8 @@ def buildings(detailed, files):
                 if leisure in {'park','garden','playground','pitch','sports_centre'} or (
                     tags.get('area') == 'yes' and highway == 'pedestrian') or tags.get('amenity') == 'parking':
                     kind = 2 if leisure == 'pitch' else 1 if leisure in {'park','garden','playground'} else 0
-                    grounds[way_id] = (kind, int(tags.get('sport') in {'tennis','basketball'}), 0, pts)
+                    rubber = surface in {'rubber','tartan','rubberized','rubber_tiles'}
+                    grounds[way_id] = (kind, int(rubber), 0, pts)
                 obj = object_kind(tags)
                 if obj is not None and not category:
                     extras[way_id] = (obj, 0, 0, [location])
@@ -230,9 +241,12 @@ def buildings(detailed, files):
                 style = 1
             if category == 'theatre_fountain':
                 style = 7
+            if category == 'kiosk' or (area<36 and tags.get('shop') in {'kiosk','newsagent'}):
+                style=13
             style = LANDMARKS.get(way_id, style)
             levels = number(tags.get('building:levels'), 0)
-            height = number(tags.get('height'), levels * 3.05 + .7 if levels else {8: 12.1, 9: 10.1, 10: 4.5, 11: 4.9, 12: 3.6}.get(style, 0))
+            defaults = {8: 12.1, 9: 10.1, 10: 4.5, 11: 4.9, 12: 3.6, 13: 2.85, 14: 18.4, 15: 7.5}
+            height = number(tags.get('height'), levels * 3.05 + .7 if levels else defaults.get(style, 0))
             roof = {'gabled': 1, 'hipped': 2, 'pyramidal': 2, 'flat': 3}.get(tags.get('roof:shape'), 0)
             real[way_id] = (style, roof, max(0, min(height, 160)), pts)
         ways = {way.get('id'): way for way in root.iter('way')}

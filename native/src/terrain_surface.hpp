@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <span>
 
-enum class Ground : std::uint8_t { Grass, Park, Industrial, Asphalt, Sidewalk, Rail, Water };
+enum class Ground : std::uint8_t { Grass, Park, Industrial, Asphalt, Sidewalk, Rail, Water, Rubber };
 class GroundMask {
 public:
     static constexpr int resolution=768;

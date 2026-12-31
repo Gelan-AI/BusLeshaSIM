@@ -23,10 +23,14 @@ constexpr float paintHalfWidth=.09f;
 constexpr Color edgePaint{227,229,219,255},lanePaint{235,232,218,255};
 enum Surface {
     Panel,Plaster,Brickwall,Office,Asphalt,Concrete,Grass,Gravel,Roof,Brick,
-    Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,Plain,RoadPaint,SurfaceCount
+    Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,
+    PhotoStation,PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,PhotoRubber,
+    Plain,RoadPaint,Luminous,SurfaceCount
 };
 const char* materials[]={"panel","plaster","brickwall","office","asphalt","concrete","grass","gravel",
-                         "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water"};
+                         "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water",
+                         "photo-station","photo-theatre","photo-fortress","photo-museum","photo-cathedral",
+                         "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber"};
 const char* const vertexShader=R"(#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -79,6 +83,7 @@ uniform sampler2D asphaltMaterial;
 uniform sampler2D sidewalkMaterial;
 uniform sampler2D gravelMaterial;
 uniform sampler2D waterMaterial;
+uniform sampler2D rubberMaterial;
 uniform vec3 groundTile;
 uniform mat4 sunViewProjection;
 uniform vec4 colDiffuse;
@@ -91,6 +96,11 @@ uniform float water;
 uniform float tick;
 uniform float shadows;
 uniform int roadPaint;
+uniform vec4 daylight;
+uniform int lampCount;
+uniform vec4 streetLights[14];
+uniform int luminous;
+uniform int litWindows;
 uniform vec4 busPose[2];
 uniform vec4 busSize;
 uniform vec2 gait;
@@ -106,13 +116,12 @@ float headlight(){
         (1.-smoothstep(.75+forward*.10,1.6+forward*.24,side))*
         (1.-smoothstep(.9,4.0,abs(worldPos.y-headLamp.y)));
 }
-const vec3 sunDirection=vec3(-.566,.786,-.249);
 float visibility(vec3 n) {
     if(shadows<.5) return 1.;
     vec4 projected=sunViewProjection*vec4(worldPos+n*.035,1.);
     vec3 at=projected.xyz/projected.w*.5+.5;
     if(any(lessThan(at,vec3(.007)))||any(greaterThan(at,vec3(.993)))) return 1.;
-    float depth=at.z-(.00048+.00165*(1.-max(0.,dot(n,sunDirection))));
+    float depth=at.z-(.00048+.00165*(1.-max(0.,dot(n,daylight.xyz))));
     vec2 stepSize=1./vec2(textureSize(shadowMap,0));
     float lit=0.;
     const vec2 taps[5]=vec2[](vec2(0),vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));
@@ -129,7 +138,7 @@ float busOcclusion(vec4 pose,float halfLength) {
     vec2 across=vec2(-pose.w,pose.z);
     vec2 local=vec2(dot(p,across),dot(p,pose.zw));
     vec2 extent=vec2(busSize.z,halfLength);
-    vec2 ray=vec2(dot(sunDirection.xz,across),dot(sunDirection.xz,pose.zw))/sunDirection.y;
+    vec2 ray=vec2(dot(daylight.xz,across),dot(daylight.xz,pose.zw))/max(.24,daylight.y);
     vec2 nearSide=(-extent-local)/(ray+.00001);
     vec2 farSide=(extent-local)/(ray+.00001);
     vec2 enter=min(nearSide,farSide),leave=max(nearSide,farSide);
@@ -150,6 +159,7 @@ vec3 groundColor(int cover,vec2 p,vec2 mx,vec2 my) {
         return stone*vec3(.60,.62,.65)*(.67+wear*.54);
     }
     if(cover==4)return textureGrad(sidewalkMaterial,p/4.2,mx/4.2,my/4.2).rgb*.72;
+    if(cover==7)return textureGrad(rubberMaterial,p/2.5,mx/2.5,my/2.5).rgb*.71;
     return textureGrad(waterMaterial,p/13.+vec2(.019,.011)*tick,mx/13.,my/13.).rgb*vec3(.63,.76,.83);
 }
 int groundId(ivec2 cell,ivec2 size) {
@@ -195,6 +205,8 @@ void main(){
             if(gait.x==8.)texel.rgb=texel.rbg*vec3(.83,.63,.74);
         }
     }
+    if(gait.x<0. && localHeight<1.53 && localHeight>.11)
+        texel.rgb=vec3(.12,.18,.26)*(.63+dot(texel.rgb,vec3(.21,.72,.07))*.69);
     if(foliage==1 || gait.x!=0.){
         if(texel.a<(foliage==1?.38:.31))discard;
         texel.a=1.;
@@ -202,10 +214,10 @@ void main(){
     vec3 n=normalize(normal);
     if(foliage==1)n=normalize(vec3(normal.x*.3,1.,normal.z*.3));
     vec3 v=normalize(cameraPos-worldPos);
-    vec3 h=normalize(v+sunDirection);
-    float ndl=max(dot(n,sunDirection),0.);
+    vec3 h=normalize(v+daylight.xyz);
+    float ndl=max(dot(n,daylight.xyz),0.);
     float direct=visibility(n);
-    if(groundTile.z>0. && d<70.){
+    if(groundTile.z>0. && daylight.w<1.5 && d<70.){
         float shade=max(busOcclusion(busPose[0],busSize.x),busOcclusion(busPose[1],busSize.y));
         direct*=1.-shade;
         texel.rgb*=1.-.17*shade;
@@ -224,14 +236,19 @@ void main(){
         vec3 scene=texture(texture0,glassUV).rgb;
         base=mix(base,scene*scene,.55);
     }
-    vec3 colorLinear=base*(sky+(direct*.99+.06)*ndl*vec3(1.,.928,.81))+reflected*(rim*.34+properties.x*.105)+hot*vec3(1.,.9,.76);
+    float dark=step(1.5,daylight.w),evening=step(.5,daylight.w)*(1.-dark);
+    vec3 ambient=sky*mix(mix(vec3(1.),vec3(.69,.61,.75),evening),vec3(.105,.142,.248),dark);
+    vec3 beamColor=mix(mix(vec3(1.,.928,.81),vec3(1.08,.56,.27),evening),vec3(.055,.078,.135),dark);
+    vec3 colorLinear=base*(ambient+(direct*.99+.06)*ndl*beamColor)+
+        (reflected*(rim*.34+properties.x*.105)+hot*vec3(1.,.9,.76))*(1.-dark*.88);
     if(liquid>.5){
         vec2 p=worldPos.xz;
         float waves=sin(dot(p,vec2(1.3,.73))+tick*2.15)*.64+
                     sin(dot(p,vec2(-.52,2.4))-tick*1.27)*.36;
         float fresnel=pow(1.-clamp(dot(n,v),0.,1.),4.);
-        colorLinear=mix(colorLinear,vec3(.114,.23,.33),fresnel*.68);
-        colorLinear+=vec3(.043,.079,.098)*max(0.,waves)*(.25+.75*fresnel);
+        vec3 reflection=mix(mix(vec3(.114,.23,.33),vec3(.30,.14,.12),evening),vec3(.010,.019,.042),dark);
+        colorLinear=mix(colorLinear,reflection,fresnel*.68);
+        colorLinear+=vec3(.043,.079,.098)*max(0.,waves)*(.25+.75*fresnel)*(1.-dark*.89);
     }
     colorLinear*=1.-rainfall*.29;
     if(rainfall>.01&&pavement>.5){
@@ -240,16 +257,31 @@ void main(){
         float grazing=pow(1.-facing,3.);
         colorLinear=mix(colorLinear,colorLinear*.62+vec3(.106,.13,.16)*grazing,patches*rainfall*.72);
     }
-    colorLinear+=base*headlight()*vec3(.92,.76,.53)*(1.+rainfall*pavement*.39);
+    colorLinear+=base*headlight()*vec3(.92,.79,.64)*(1.+dark*1.6+rainfall*pavement*.39);
+    for(int i=0;i<lampCount;++i) {
+        vec3 delta=streetLights[i].xyz-worldPos;
+        float distance2=dot(delta,delta);
+        float light=(1.-smoothstep(20.,290.,distance2))*streetLights[i].w;
+        colorLinear+=base*light*(.28+.72*max(0.,dot(n,normalize(delta))))*vec3(.92,.62,.34);
+    }
+    if(litWindows==1&&groundTile.z<=0.&&dark+evening>0.) {
+        vec3 windowCell=floor(worldPos/vec3(2.6,3.05,2.6));
+        float choice=fract(sin(dot(windowCell,vec3(17.2,45.1,79.7)))*43758.54);
+        float glass=step(texel.r*1.16,texel.b)*step(texel.r,.48);
+        colorLinear+=vec3(.46,.22,.07)*glass*step(.76,choice)*(.40*evening+dark);
+    }
     vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
     float haze=1.-exp(-pow(d*.00148,1.18));
-    vec3 fog=mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall);
+    vec3 fog=mix(mix(vec3(.674,.757,.802),vec3(.62,.42,.42),evening),vec3(.061,.083,.15),dark);
+    fog=mix(fog,fog*vec3(.68,.75,.81),rainfall);
     if(roadPaint==1&&groundTile.z<=0.)texel.a*=1.-smoothstep(100.,180.,d);
+    if(luminous==1)rgb=mix(rgb,texel.rgb,.87);
     finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
 // Keep the same terrain-mask format in the compatibility renderer. One sample
 // per fragment avoids derivative and integer-fetch paths on older drivers.
 const char* const compatibleFragment=R"(#version 330
+in float localHeight;
 in vec3 worldPos;
 in vec3 normal;
 in vec2 uv;
@@ -260,6 +292,7 @@ uniform sampler2D asphaltMaterial;
 uniform sampler2D sidewalkMaterial;
 uniform sampler2D gravelMaterial;
 uniform sampler2D waterMaterial;
+uniform sampler2D rubberMaterial;
 uniform vec3 groundTile;
 uniform vec4 colDiffuse;
 uniform vec3 cameraPos;
@@ -271,6 +304,11 @@ uniform int foliage;
 uniform float water;
 uniform float tick;
 uniform int roadPaint;
+uniform vec4 daylight;
+uniform int lampCount;
+uniform vec4 streetLights[14];
+uniform int luminous;
+uniform int litWindows;
 out vec4 finalColor;
 void main(){
     vec4 texel;
@@ -282,6 +320,7 @@ void main(){
         else if(cover==2.0||cover==5.0)base=texture(gravelMaterial,p/8.0).rgb*.66;
         else if(cover==4.0)base=texture(sidewalkMaterial,p/4.2).rgb*.8;
         else if(cover==6.0)base=texture(waterMaterial,p/13.0+vec2(.019,.011)*tick).rgb*.8;
+        else if(cover==7.0)base=texture(rubberMaterial,p/2.5).rgb*.71;
         else base=texture(asphaltMaterial,p/7.0).rgb*.66;
         texel=vec4(base,1.0);
     } else {
@@ -291,18 +330,34 @@ void main(){
         if(texel.a<.36)discard;
         texel.a=1.0;
     }
+    if(gait.x<0.0&&localHeight<1.53&&localHeight>.11)
+        texel.rgb=vec3(.12,.18,.26)*(.63+dot(texel.rgb,vec3(.21,.72,.07))*.69);
     vec3 n=normalize(normal);
     if(foliage==1)n=vec3(0.0,1.0,0.0);
-    float lighting=.67+.43*max(dot(n,vec3(-.566,.786,-.249)),0.0);
+    float dark=step(1.5,daylight.w),evening=step(.5,daylight.w)*(1.0-dark);
+    float lighting=.67+.43*max(dot(n,daylight.xyz),0.0);
     float haze=smoothstep(100.0,1150.0,length(cameraPos-worldPos));
     vec2 delta=worldPos.xz-headLamp.xz;
     float front=dot(delta,lampDirection);
     float side=abs(dot(delta,vec2(-lampDirection.y,lampDirection.x)));
     float beam=headLamp.w*smoothstep(.3,1.3,front)*(1.-smoothstep(8.,50.,front))*
         (1.-smoothstep(1.+max(0.,front)*.12,2.+max(0.,front)*.24,side))*(1.-smoothstep(.9,4.,abs(worldPos.y-headLamp.y)));
-    vec3 lit=texel.rgb*(lighting*(1.-rainfall*.30)+beam*vec3(.82,.71,.50));
+    vec3 mood=mix(mix(vec3(1.),vec3(.91,.70,.63),evening),vec3(.15,.20,.32),dark);
+    vec3 lit=texel.rgb*(lighting*mood*(1.-rainfall*.30)+beam*vec3(.82,.71,.53)*(1.+dark*1.4));
+    for(int i=0;i<lampCount;++i) {
+        vec3 toLamp=streetLights[i].xyz-worldPos;
+        float pool=(1.0-smoothstep(20.,290.,dot(toLamp,toLamp)))*streetLights[i].w;
+        lit+=texel.rgb*pool*vec3(.85,.58,.34);
+    }
+    if(litWindows==1&&groundTile.z<=0.0&&dark+evening>0.0) {
+        vec3 windowCell=floor(worldPos/vec3(2.6,3.05,2.6));
+        float choice=fract(sin(dot(windowCell,vec3(17.2,45.1,79.7)))*43758.54);
+        lit+=vec3(.48,.25,.10)*step(texel.r*1.16,texel.b)*step(texel.r,.48)*step(.76,choice)*(.40*evening+dark);
+    }
+    if(luminous==1)lit=mix(lit,texel.rgb,.87);
     if(roadPaint==1&&groundTile.z<=0.0)texel.a*=1.-smoothstep(100.,180.,length(cameraPos-worldPos));
-    finalColor=vec4(mix(lit,mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall),haze),texel.a);
+    vec3 fog=mix(mix(vec3(.674,.757,.802),vec3(.62,.42,.42),evening),vec3(.061,.083,.15),dark);
+    finalColor=vec4(mix(lit,mix(fog,fog*vec3(.68,.75,.81),rainfall),haze),texel.a);
 })";
 
 bool customShaderValid(Shader shader) {
@@ -684,10 +739,14 @@ struct Facade {
         const float front=z+depth/2,back=z-depth/2;
         auto a=at(l,b,front),c=at(r,b,front),d=at(r,t,front),e=at(l,t,front);
         auto f=at(l,b,back),g=at(r,b,back),h=at(r,t,back),i=at(l,t,back);
-        mesh.quad(a,c,d,e,color);
-        mesh.quad(g,f,i,h,color);
-        mesh.quad(f,a,e,i,color);
-        mesh.quad(c,g,h,d,color);
+        const bool realSurface=material>=PhotoStation&&material<=PhotoRubber;
+        const float u=realSurface?std::max(.35f,width/2.8f):1.f;
+        const float v=realSurface?std::max(.35f,height/2.1f):1.f;
+        const float w=realSurface?std::max(.35f,depth/2.8f):1.f;
+        mesh.quad(a,c,d,e,color,u,v);
+        mesh.quad(g,f,i,h,color,u,v);
+        mesh.quad(f,a,e,i,color,w,v);
+        mesh.quad(c,g,h,d,color,w,v);
         mesh.quad(e,d,h,i,color);
         mesh.quad(f,g,c,a,shift(color,.63f));
     }
@@ -731,7 +790,8 @@ void churchUpper(Batch& batch,Point origin,float base,float width,float depth,Po
     const Point hall=origin+along*(width*.13f), bell=origin-along*(width*.31f);
     const auto drum=[&](Point center,float bottom,float diameter,float h) {
         const Facade frame{batch,center,along,side,bottom};
-        frame.slab(0,h*.50f,0,diameter,h,diameter,wall);
+        frame.slab(0,h*.50f,0,diameter,h,diameter,redChurch?wall:Color{242,232,218,255},
+                   redChurch?Plain:PhotoCathedral);
         frame.slab(0,h-.19f,0,diameter*1.10f,.38f,diameter*1.10f,trim);
         frame.slab(0,.27f,0,diameter*1.055f,.45f,diameter*1.055f,roof);
         for(Point outward:{along,along*-1.f,side,side*-1.f}) {
@@ -778,7 +838,7 @@ void railwayStation(Batch& batch,Point center,float base) {
     constexpr Color stone{76,70,62,255},glass{134,145,151,255};
     const auto axis=unit(Point{.83f,.56f});
     const Facade hall{batch,center,axis,rightOf(axis)*-1,base};
-    hall.slab(0,4.f,0,103,12.f,19,ochre);
+    hall.slab(0,4.f,0,103,12.f,19,{255,246,236,255},PhotoStation);
     hall.slab(0,.35f,0,103.3f,1.35f,19.5f,stone);
     hall.slab(0,9.7f,0,104,.82f,20.3f,cream);
     hall.slab(0,10.3f,0,104,.45f,20.6f,red);
@@ -795,7 +855,7 @@ void railwayStation(Batch& batch,Point center,float base) {
                 hall.slab(x+end*2.15f,5,side*9.84f,.67f,8.1f,.68f,cream);
             }
         }
-        hall.slab(0,7.55f,side*11,26,15.1f,6,ochre);
+        hall.slab(0,7.55f,side*11,26,15.1f,6,{252,242,227,255},PhotoStation);
         hall.slab(0,8.5f,side*14.1f,18,11,.4f,glass,Glass);
         for(int i=-4;i<=4;i++)hall.slab(i*2,8.5f,side*14.4f,.12f,11,.21f,stone);
         hall.slab(0,3.8f,side*15.25f,22,.58f,3.6f,cream);
@@ -843,8 +903,8 @@ void railwayStation(Batch& batch,Point center,float base) {
 void dramaTheatre(Batch& batch,Point center,float base) {
     constexpr Color cream{229,204,163,255},stone{168,142,107,255},trim{245,226,194,255};
     const Facade front{batch,center,{0,1},{-1,0},base};
-    front.slab(0,6.4f,0,39.8f,17.2f,76,cream);
-    front.slab(0,17,-16,28,8,31,stone);
+    front.slab(0,6.4f,0,39.8f,17.2f,76,{248,243,235,255},PhotoTheatre);
+    front.slab(0,17,-16,28,8,31,{224,217,208,255},PhotoTheatre);
     front.slab(0,21,-16,28.7f,.6f,32,trim);
     for(int i=0;i<6;i++)front.slab(0,.13f+i*.21f,42,40-i*.35f,.24f,11-i*.8f,stone);
     for(int i=-3;i<=3;i++){
@@ -863,7 +923,7 @@ void dramaTheatre(Batch& batch,Point center,float base) {
                               edge(j+1,13,.72f),edge(j,13,.72f),shift(cream,j%2?.91f:1.f));
         }
     }
-    front.slab(0,14.64f,41,38,2.2f,8,cream);
+    front.slab(0,14.64f,41,38,2.2f,8,{254,248,241,255},PhotoTheatre);
     front.slab(0,15.96f,41,39,.52f,8.7f,trim);
     front.slab(0,13.74f,41,38.3f,.23f,8.24f,stone);
     for(int j=-18;j<=18;j++)front.slab(float(j),15.57f,45.14f,.38f,.34f,.3f,trim);
@@ -918,6 +978,7 @@ struct ChunkMesh {
     std::array<Mesh,SurfaceCount> meshes{};
     int x{},z{};
     Texture2D ground{};
+    std::vector<Vector3> lamps;
     void release(){
         for(auto& mesh:meshes)if(mesh.vertexCount)UnloadMesh(mesh);
         if(ground.id)UnloadTexture(ground);
@@ -936,6 +997,8 @@ struct World::Data {
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
+    int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{};
+    DayPhase phase=DayPhase::Day;
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
     Passengers passengers;
@@ -943,6 +1006,9 @@ struct World::Data {
     Mesh cube{},roundCube{},wheel{},signBoard{},shadowPlane{};
     std::array<BusSkirts,buses.size()> skirts{};
     Texture2D contactShadow{};
+    Texture2D smokeTexture{};
+    struct Puff { Vector3 center; float size{},opacity{},depth{}; };
+    std::vector<Puff> smokePuffs;
     std::array<std::array<Mesh,CarParts>,std::size_t(VehicleKind::Count)> carShapes{};
     Texture2D stationName{},theatreName{};
     std::unordered_map<std::string,Texture2D> stopSigns;
@@ -969,6 +1035,11 @@ struct World::Data {
         headLampUniform=GetShaderLocation(shader,"headLamp");
         lampDirectionUniform=GetShaderLocation(shader,"lampDirection");
         rainUniform=GetShaderLocation(shader,"rainfall");
+        daylightUniform=GetShaderLocation(shader,"daylight");
+        lightsUniform=GetShaderLocation(shader,"streetLights[0]");
+        lampCountUniform=GetShaderLocation(shader,"lampCount");
+        luminousUniform=GetShaderLocation(shader,"luminous");
+        windowsUniform=GetShaderLocation(shader,"litWindows");
         gaitUniform=GetShaderLocation(shader,"gait");
         poseUniform=GetShaderLocation(shader,"busPose[0]");
         busSizeUniform=GetShaderLocation(shader,"busSize");
@@ -990,6 +1061,7 @@ struct World::Data {
         shader.locs[SHADER_LOC_MAP_ROUGHNESS]=GetShaderLocation(shader,"sidewalkMaterial");
         shader.locs[SHADER_LOC_MAP_OCCLUSION]=GetShaderLocation(shader,"gravelMaterial");
         shader.locs[SHADER_LOC_MAP_HEIGHT]=GetShaderLocation(shader,"waterMaterial");
+        shader.locs[SHADER_LOC_MAP_BRDF]=GetShaderLocation(shader,"rubberMaterial");
         if(!compatibility) {
             depth=LoadShaderFromMemory(depthVertex,depthFragment);
             if(customShaderValid(depth)) {
@@ -1006,7 +1078,7 @@ struct World::Data {
         for(int i=0;i<SurfaceCount;i++) {
             surface[i]=LoadMaterialDefault();surface[i].shader=shader;
             SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
-            if(i==Plain||i==RoadPaint)continue;
+            if(i==Plain||i==RoadPaint||i==Luminous)continue;
             textures[i]=root.texture(i==Leaves?"trees.png":std::string(materials[i])+".jpg");
             if(!textures[i].id)continue;
             GenTextureMipmaps(&textures[i]);
@@ -1021,6 +1093,7 @@ struct World::Data {
         SetMaterialTexture(&ground,MATERIAL_MAP_ROUGHNESS,textures[Concrete]);
         SetMaterialTexture(&ground,MATERIAL_MAP_OCCLUSION,textures[Gravel]);
         SetMaterialTexture(&ground,MATERIAL_MAP_HEIGHT,textures[Water]);
+        SetMaterialTexture(&ground,MATERIAL_MAP_BRDF,textures[PhotoRubber]);
         SetMaterialTexture(&ground,MATERIAL_MAP_EMISSION,shadow.texture);
         Geometry unitCube;box(unitCube,{0,0,0},{1,1,1},WHITE);cube=unitCube.upload();
         Geometry rounded;
@@ -1031,6 +1104,9 @@ struct World::Data {
         auto soft=GenImageGradientRadial(96,96,.19f,{25,32,38,151},{25,32,38,0});
         contactShadow=LoadTextureFromImage(soft);UnloadImage(soft);
         SetTextureFilter(contactShadow,TEXTURE_FILTER_BILINEAR);
+        auto cloud=GenImageGradientRadial(96,96,.12f,{255,255,255,210},{255,255,255,0});
+        smokeTexture=LoadTextureFromImage(cloud);UnloadImage(cloud);
+        SetTextureFilter(smokeTexture,TEXTURE_FILTER_BILINEAR);
         wheel=busTire();
         for(std::size_t i=0;i<buses.size();i++) {
             const Bus& bus=buses[i];
@@ -1082,7 +1158,7 @@ struct World::Data {
         UnloadMesh(cube);UnloadMesh(wheel);
         for(auto& sections:skirts)for(auto& mesh:sections)if(mesh.vertexCount)UnloadMesh(mesh);
         UnloadMesh(signBoard);
-        UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);
+        UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);UnloadTexture(smokeTexture);
         for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         for(const auto& [name,sign]:stopSigns)UnloadTexture(sign);
         for(const auto& [name,sign]:placeSigns)UnloadTexture(sign);
@@ -1146,7 +1222,8 @@ struct World::Data {
             const auto& roads=cell->roads.empty()?cell->baseRoads:cell->roads;
             for(const auto* shape:land)mask.polygon(shape->points,shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Grass);
             for(const auto* shape:cell->grounds)
-                mask.polygon(shape->points,shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Sidewalk);
+                mask.polygon(shape->points,shape->detail?Ground::Rubber:
+                             shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Sidewalk);
             for(const auto* path:cell->walkways) {
                 if(path->kind==2)continue;
                 for(std::size_t i=1;i<path->points.size();++i)
@@ -1274,11 +1351,14 @@ struct World::Data {
         auto a0=p(a,offset-wa),a1=p(a,offset+wa),b0=p(b,offset-wb),b1=p(b,offset+wb);
         horizontal(buffer,a0,b0,b1,tint,repeat);horizontal(buffer,a0,b1,a1,tint,repeat);
     }
-    void streetLamp(Batch& batch,Point p,float h,float side=1) const {
+    void streetLamp(Batch& batch,std::vector<Vector3>& lights,Point p,float h,float side=1) const {
         float y=height(p);
         box(batch[Plain],v3(p,y+h*.5f),{.13f,h,.13f},{117,122,116,255});
         box(batch[Plain],{p.x,y+h-.12f,p.z+side*.54f},{.08f,.1f,1.21f},{127,134,128,255});
         box(batch[Plain],{p.x,y+h-.23f,p.z+side*1.08f},{.25f,.095f,.46f},{204,205,186,255});
+        const Vector3 lamp{p.x,y+h-.291f,p.z+side*1.08f};
+        box(batch[Luminous],lamp,{.225f,.028f,.41f},{255,219,159,255});
+        lights.push_back(lamp);
     }
     void streetFurniture(Batch& batch,const Feature& item) const {
         const auto p=item.points.front();
@@ -1311,6 +1391,12 @@ struct World::Data {
             ellipsoid(batch[Concrete],v3(p,floor+.20f),{1.7f,.28f,1.7f},stone);
             ellipsoid(batch[Water],v3(p,floor+.40f),{1.48f,.09f,1.48f},{95,147,164,255});
             piece(0,.55f,0,.19f,.90f,.19f,{186,209,211,255},Water);
+        } else if(kind==13) {
+            piece(0,1.30f,0,3.05f,2.60f,2.35f,{206,215,220,255},PhotoMetal);
+            piece(0,2.62f,0,3.24f,.18f,2.56f,{105,116,117,255},RoofDark);
+            piece(-.43f,1.49f,1.19f,1.66f,1.12f,.09f,{149,174,183,255},Glass);
+            piece(-.43f,.93f,1.28f,1.82f,.12f,.31f,{193,198,193,255},PhotoMetal);
+            piece(.90f,1.13f,1.20f,.75f,2.16f,.12f,{104,124,134,255},PhotoMetal);
         } else if(kind==14) {
             const float h=std::clamp(item.height,9.f,90.f);
             if(item.detail) {
@@ -1322,9 +1408,12 @@ struct World::Data {
                 for(float y=3.f;y<h;y+=3.f)piece(0,y,0,1.1f,.13f,1.1f,steel);
                 piece(0,h*.82f,0,2.6f,.13f,.15f,steel);
             }
-        } else if(kind==17||kind==20) {
-            piece(0,.63f,0,kind==17?1.32f:.84f,1.26f,.69f,kind==17?Color{65,106,82,255}:steel);
+        } else if(kind==17||kind==20||kind==27) {
+            const bool container=kind!=20;
+            piece(0,.63f,0,container?1.32f:.84f,1.26f,.69f,
+                  container?Color{103,162,117,255}:Color{145,156,169,255},PhotoMetal);
             piece(0,1.10f,.35f,.48f,.13f,.025f,{36,47,51,255});
+            if(container)piece(0,1.26f,0,1.4f,.12f,.76f,{76,107,87,255},PhotoMetal);
         } else if(kind==21) {
             for(float x:{-1.10f,1.10f})for(float z:{-.46f,.46f})piece(x,1.04f,z,.08f,2.08f,.083f,orange);
             piece(0,2.08f,0,2.55f,.08f,.08f,orange);
@@ -1341,6 +1430,16 @@ struct World::Data {
             piece(0,1.36f,0,1.32f,.10f,1.21f,{163,184,99,255});
         } else if(kind==26) {
             fortressGate(batch,p,floor);
+        } else if(kind==28||kind==30) {
+            const bool large=kind==30;
+            const float size=large?3.2f:1.15f;
+            for(float sign:{-1.f,1.f})piece(sign*size*.43f,.82f,0,.075f,1.64f,.089f,steel);
+            piece(0,1.63f,0,size,large?1.49f:.82f,.10f,{124,151,154,255},PhotoMetal);
+            piece(0,1.63f,.056f,size*.94f,large?1.38f:.73f,.011f,{183,194,182,255});
+        } else if(kind==29) {
+            for(float x:{-1.08f,1.08f})for(float z:{-.76f,.76f})piece(x,1.12f,z,.090f,2.24f,.10f,steel);
+            piece(0,2.26f,0,2.58f,.13f,1.84f,{120,141,143,255},PhotoMetal);
+            piece(0,1.25f,.76f,2.1f,1.35f,.08f,{145,167,173,255},Glass);
         }
     }
     void barrier(Batch& batch,const Feature& item,Bounds extent) const {
@@ -1414,12 +1513,6 @@ struct World::Data {
                 if(kind==6)for(float side:{-.73f,.73f})
                     roadStrip(batch[Plain],a,c,.06f,.06f,side,{123,120,112,255},floor+.065f,f,1);
             }
-            if(kind>=4&&kind<6&&distance>8&&!f.detail) {
-                for(float s=std::ceil(pathAt/43)*43-pathAt;s<distance;s+=43) {
-                    const Point p=previous+direction*s+rightOf(direction)*(width+1.15f);
-                    if(extent.contains(p))streetLamp(batch,p,7.6f);
-                }
-            }
             pathAt+=distance;
         }
     }
@@ -1438,14 +1531,16 @@ struct World::Data {
         if(label==6)return dramaTheatre(batch,center,base);
         if(label==7)return theatreFountain(batch,center,base,(f.bounds.right-f.bounds.left)*.5f);
         h=std::min(h,110.0f);
-        const auto wall=label==8||label==9?Plain:label==12?Gravel:label==1||label==11?Plaster:
-            label==2?Brickwall:label==3?Office:label==4||label==10?Brick:Panel;
+        const auto wall=label==8?PhotoCathedral:label==9?Plain:label==12?PhotoFortress:label==1||label==11?Plaster:
+            label==2||label==14?Brickwall:label==3?Office:label==4?Brick:label==10?PhotoMuseum:
+            label==13?PhotoMetal:label==15?PhotoKirova:Panel;
         const auto roof=label==4||label==10||label==11?Roof:RoofDark;
         Color tint=shift({227,223,210,255},.88f+random(hash+7)*.14f);
-        if(label==8)tint={238,211,162,255};
+        if(label==8)tint={247,242,230,255};
         if(label==9||label==11)tint={237,228,207,255};
-        if(label==10)tint={119,84,59,255};
-        if(label==12)tint={150,139,112,255};
+        if(label==10)tint={255,244,227,255};
+        if(label==12)tint={240,233,221,255};
+        if(label==15)tint={242,240,217,255};
         Point along{1.f,0.f};
         float longest=0.f;
         for(std::size_t i=1;i<f.points.size();++i) {
@@ -1476,7 +1571,19 @@ struct World::Data {
             float u=std::max(.5f,std::round(len/3.4f)*.5f);
             float v=std::max(.5f,std::round(h/3.1f)*.5f);
             batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
-            if(label>=8&&label<=11&&len>2.9f) {
+            if(label==14&&len>21.f&&dot(rightOf(unit(b-a)),Point{-1,0})>.85f) {
+                const Point offset=rightOf(unit(b-a))*.065f;
+                const auto left=a+offset,right=b+offset;
+                const float bottom=base+h*.48f,top=base+h*.958f;
+                batch[PhotoMetallurgov].quad(v3(left,bottom),v3(right,bottom),v3(right,top),v3(left,top),WHITE);
+            }
+            if(label==13&&len>2.65f) {
+                const auto axis=unit(b-a);
+                const Facade counter{batch,(a+b)*.5f,axis,rightOf(axis),base};
+                counter.slab(0,1.59f,.085f,len*.62f,1.13f,.11f,{143,168,181,255},Glass);
+                counter.slab(0,1.03f,.217f,len*.67f,.11f,.30f,{205,212,214,255},PhotoMetal);
+            }
+            if(((label>=8&&label<=11)||label==15)&&len>2.9f) {
                 const auto axis=unit(b-a);
                 const Facade face{batch,(a+b)*.5f,axis,rightOf(axis),base};
                 const Color trim=label==9?Color{150,63,48,255}:
@@ -1487,8 +1594,6 @@ struct World::Data {
                     face.slab(0,5.08f,.085f,len,.28f,.18f,trim);
                     for(float end:{-1.f,1.f})face.slab(end*(len*.5f-.20f),h*.51f,.11f,.27f,h-.35f,.2f,trim);
                 }
-                if(label==10)for(float y=.90f;y<h-.25f;y+=.22f)
-                    face.slab(0,y,.034f,len,.065f,.081f,shift(tint,.78f));
                 const float spacing=label==10?2.45f:4.2f;
                 const int bays=std::max(1,int(len/spacing));
                 for(int bay=0;bay<bays;++bay) {
@@ -1545,7 +1650,7 @@ struct World::Data {
         }
         if(label==8||label==9)churchUpper(batch,center,base+h,std::max(width,depth),std::min(width,depth),
                                          width>=depth?along:side,label==9);
-        if(label==10||label==11||((f.detail==1||f.detail==2)&&area<1450)) {
+        if(label==10||label==11||label==15||((f.detail==1||f.detail==2)&&area<1450)) {
             const Facade top{batch,center,along,side,base};
             const float length=width*.5f+.13f, run=depth*.5f+.13f;
             const float rise=std::clamp(run*(label==10?.27f:.43f),1.05f,4.2f);
@@ -1576,6 +1681,7 @@ struct World::Data {
     ChunkMesh build(int x,int z) const {
         const Bounds b{x*tileSize,z*tileSize,(x+1)*tileSize,(z+1)*tileSize};
         Batch batch;
+        ChunkMesh result{};result.x=x;result.z=z;
         terrain(batch,b);
         const auto cell=index.find(tileKey(x,z));
         if(cell!=index.end()) {
@@ -1597,7 +1703,7 @@ struct World::Data {
                             const Point lamp=a+direction*at+rightOf(direction)*(roadW[road->kind]*.5f+1.15f);
                             if(b.contains(lamp)&&std::none_of(c.props.begin(),c.props.end(),[&](const Feature* shape) {
                                 return shape->kind==1&&length(shape->points.front()-lamp)<24.f;
-                            }))streetLamp(batch,lamp,7.6f);
+                            }))streetLamp(batch,result.lamps,lamp,7.6f);
                         }
                     }
                 }
@@ -1608,7 +1714,7 @@ struct World::Data {
                 if(prop->kind==15){barrier(batch,*prop,b);continue;}
                 if(tile(p.x)!=x||tile(p.z)!=z)continue;
                 if(prop->kind==0)tree(batch,p,std::clamp(prop->height,3.0f,24.0f),seed(p));
-                else if(prop->kind==1)streetLamp(batch,p,prop->height);
+                else if(prop->kind==1)streetLamp(batch,result.lamps,p,prop->height);
                 else if(prop->kind>=4)streetFurniture(batch,*prop);
             }
             int plants=0;
@@ -1642,7 +1748,6 @@ struct World::Data {
                 ++plants;
             }
         }
-        ChunkMesh result{};result.x=x;result.z=z;
         result.ground=bakeGround(b,cell==index.end()?nullptr:&cell->second);
         for(int s=0;s<SurfaceCount;s++)result.meshes[s]=batch[s].upload();
         return result;
@@ -1687,6 +1792,10 @@ struct World::Data {
         SetShaderValue(shader,foliageUniform,&foliage,SHADER_UNIFORM_INT);
         const int painted=material==RoadPaint;
         SetShaderValue(shader,roadPaintUniform,&painted,SHADER_UNIFORM_INT);
+        const int emissive=material==Luminous;
+        const int windows=material==Office||material==Panel||material==Plaster||material==Brickwall||material==PhotoMetallurgov;
+        SetShaderValue(shader,luminousUniform,&emissive,SHADER_UNIFORM_INT);
+        SetShaderValue(shader,windowsUniform,&windows,SHADER_UNIFORM_INT);
         Vector2 value{.027f,.91f};
         if(material==Glass)value={.75f,.15f};
         else if(material==PaintBlue||material==PaintIvory)value={.31f,.29f};
@@ -1695,10 +1804,10 @@ struct World::Data {
         else if(material==Roof)value={.15f,.58f};
         SetShaderValue(shader,finishUniform,&value,SHADER_UNIFORM_VEC2);
     }
-    void drawShadow(Point center) {
+    void drawShadow(Point center,Vector3 sunDirection) {
         Camera3D sun{};
         const auto target=v3(center,height(center)+4.0f);
-        sun.position=Vector3Add(target,Vector3Scale(Sun,115.f));
+        sun.position=Vector3Add(target,Vector3Scale(sunDirection,115.f));
         sun.target=target;sun.up={0,1,0};sun.fovy=148;sun.projection=CAMERA_ORTHOGRAPHIC;
         BeginTextureMode(shadow);
         ClearBackground(WHITE);
@@ -1709,7 +1818,8 @@ struct World::Data {
             const auto offset=Point{(chunk.x+.5f)*tileSize,(chunk.z+.5f)*tileSize}-center;
             if(length(offset)>250)continue;
             const auto plain=caster.maps[MATERIAL_MAP_DIFFUSE].texture;
-            for(Surface s:{Panel,Plaster,Brickwall,Office,Roof,Brick,RoofDark,Concrete,Plain,Leaves}) {
+        for(Surface s:{Panel,Plaster,Brickwall,Office,Roof,Brick,RoofDark,Concrete,Plain,PhotoStation,
+                       PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,Leaves}) {
                 if(s==Leaves)SetMaterialTexture(&caster,MATERIAL_MAP_DIFFUSE,textures[Leaves]);
                 if(chunk.meshes[s].vertexCount)DrawMesh(chunk.meshes[s],caster,MatrixIdentity());
             }
@@ -1729,22 +1839,41 @@ struct World::Data {
     }
     void smoke(Point origin,float floor,float damage,Point velocity) {
         if(damage<.53f)return;
-        auto& diffuse=surface[Plain].maps[MATERIAL_MAP_DIFFUSE];
-        const auto old=diffuse.texture;
-        diffuse.texture=contactShadow;
-        for(int i=10;i>=0;--i) {
+        const auto forward=Vector3Normalize(Vector3Subtract(camera.target,camera.position));
+        for(int i=0;i<11;++i) {
             const float age=std::fmod(frameTime*.64f+i/11.f,1.f);
             const Point drift=(Point{.65f,.24f}-velocity*.23f)*age;
             const Point at=origin+drift+Point{std::sin(age*8+i),std::cos(age*6+i)}*(age*.39f);
             const float size=.36f+age*1.45f;
-            const auto opacity=static_cast<unsigned char>((1.f-age)*std::min(235.f,(damage-.4f)*390.f));
-            const float yaw=std::atan2(camera.position.x-at.x,camera.position.z-at.z);
-            object(signBoard,Plain,v3(at,floor+age*2.8f),{size,size,1},
-                   {232,238,244,opacity},yaw);
+            const auto center=v3(at,floor+age*2.8f);
+            const auto offset=Vector3Subtract(center,camera.position);
+            const float depth=Vector3DotProduct(offset,forward);
+            if(depth<=.30f)continue;
+            const float nearFade=std::clamp((Vector3Length(offset)-size*.48f)/1.8f,0.f,1.f);
+            const float opacity=(1.f-age)*std::min(136.f,(damage-.4f)*238.f)*nearFade;
+            if(opacity>=1.f)smokePuffs.push_back({center,size,opacity,depth});
         }
-        diffuse.texture=old;
     }
-    void vehicle(const Vehicle& traffic) {
+    void drawSmoke() {
+        if(smokePuffs.empty())return;
+        std::sort(smokePuffs.begin(),smokePuffs.end(),[](auto a,auto b){return a.depth>b.depth;});
+        auto& diffuse=surface[Plain].maps[MATERIAL_MAP_DIFFUSE];
+        const auto old=diffuse.texture;
+        diffuse.texture=smokeTexture;
+        // Transparent particles still respect opaque objects, but never block another draw in the depth buffer.
+        rlDisableDepthMask();
+        for(const auto& puff:smokePuffs) {
+            const auto aim=Vector3Subtract(camera.position,puff.center);
+            const float yaw=std::atan2(aim.x,aim.z);
+            const float pitch=-std::atan2(aim.y,std::hypot(aim.x,aim.z));
+            object(signBoard,Plain,puff.center,{puff.size,puff.size,1},
+                   {83,86,87,static_cast<unsigned char>(puff.opacity)},yaw,MatrixRotateX(pitch));
+        }
+        rlEnableDepthMask();
+        diffuse.texture=old;
+        smokePuffs.clear();
+    }
+    void vehicle(const Vehicle& traffic,bool doorOpen=false) {
         const auto& spec=vehicleSpec(traffic.kind);
         const float y=traffic.road?height(traffic.position)+.028f:drivingY(traffic.position);
         groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
@@ -1765,18 +1894,29 @@ struct World::Data {
         const Vector2 normalMesh{};
         SetShaderValue(shader,extentUniform,&normalMesh,SHADER_UNIFORM_VEC2);
         const Point forward{std::sin(traffic.yaw),std::cos(traffic.yaw)}, right=rightOf(forward);
+        if(phase!=DayPhase::Day&&!traffic.detached)for(float side:{-1.f,1.f}) {
+            const auto front=traffic.position+forward*(spec.length*.5f+.052f)+right*(side*spec.width*.36f);
+            const auto rear=traffic.position-forward*(spec.length*.5f+.044f)+right*(side*spec.width*.38f);
+            block(v3(front,y+.686f),{.17f,.076f,.048f},{252,235,199,255},Luminous,traffic.yaw);
+            block(v3(rear,y+.682f),{.12f,.067f,.051f},{207,42,38,255},Luminous,traffic.yaw);
+        }
         if(traffic.braking&&!traffic.detached)for(float side:{-1.f,1.f}) {
             auto lamp=traffic.position-forward*(spec.length*.5f+.027f)+right*(side*spec.width*.37f);
             block(v3(lamp,y+.696f),{.16f,.068f,.067f},{252,54,30,255},Plain,traffic.yaw);
         }
         smoke(traffic.position+forward*(spec.length*.33f),y+spec.height*.59f,traffic.damage,
               traffic.detached?traffic.momentum:forward*traffic.speed);
-        if(traffic.patrol()&&!traffic.detached)for(int i=0;i<2;i++) {
+        if(doorOpen) {
+            const auto openDoor=traffic.position-right*1.14f+forward*.42f;
+            block(v3(openDoor,y+.78f),{.068f,.69f,.95f},{217,222,221,255},PaintIvory,traffic.yaw+1.01f);
+            block(v3(openDoor,y+1.23f),{.049f,.27f,.87f},{105,135,153,255},Glass,traffic.yaw+1.01f);
+        }
+        if(traffic.patrol()&&!traffic.detached&&traffic.departure<=0.f)for(int i=0;i<2;i++) {
             const bool pulse=int(frameTime*8)%2==i;
             const Color tint=i==0?(pulse?Color{60,179,255,255}:Color{31,64,127,255}):
                                   (pulse?Color{255,54,41,255}:Color{98,25,24,255});
             const auto p=traffic.position+right*(i==0?-.24f:.24f);
-            block(v3(p,y+spec.height+.104f),{.34f,.09f,.19f},tint,Plain,traffic.yaw);
+            block(v3(p,y+spec.height+.104f),{.34f,.09f,.19f},tint,pulse?Luminous:Plain,traffic.yaw);
         }
     }
     void block(Vector3 pos,Vector3 size,Color col,Surface mat=Plain,float yaw=0) {object(cube,mat,pos,size,col,yaw);}
@@ -1874,7 +2014,7 @@ struct World::Data {
             }
         texture=original;
     }
-    void pedestrian(Point point,float yaw,int style,float step,float lift=0.f,float tilt=0.f) {
+    void pedestrian(Point point,float yaw,int style,float step,float lift=0.f,float tilt=0.f,bool officer=false) {
         const float floor=height(point)+.095f+lift;
         const float scale=.96f+random(style+128)*.09f;
         const float idle=std::sin(frameTime*1.3f+style)*.035f;
@@ -1884,10 +2024,24 @@ struct World::Data {
         const auto rotation=MatrixMultiply(MatrixRotateX(tilt),MatrixRotateY(yaw+idle));
         const auto translation=MatrixTranslate(point.x,floor+.018f*std::abs(stride),point.z);
         const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
-        const Vector2 gait{float(style%10+1),stride},rest{};
+        const Vector2 gait{officer?-1.f:float(style%10+1),stride},rest{};
         SetShaderValue(shader,gaitUniform,&gait,SHADER_UNIFORM_VEC2);
         passengers.draw(style,surface[Plain],transform);
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
+    }
+    void policeOfficer(const PoliceOfficer& officer) {
+        constexpr int style=2;
+        const auto p=officer.position;
+        const auto front=Point{std::sin(officer.yaw),std::cos(officer.yaw)};
+        const float floor=height(p)+.095f;
+        const float scale=.96f+random(style+128)*.09f;
+        pedestrian(p,officer.yaw,style,officer.step,0.f,0.f,true);
+        object(roundCube,Plain,v3(p,floor+1.73f*scale),{.237f,.099f,.254f},{37,52,70,255},officer.yaw);
+        block(v3(p+front*.076f,floor+1.70f*scale),{.207f,.027f,.244f},{23,30,40,255},Plain,officer.yaw);
+        if(officer.writing) {
+            const auto pad=p+front*.26f-rightOf(front)*.095f;
+            object(cube,Plain,v3(pad,floor+1.14f),{.205f,.031f,.271f},{235,226,194,255},officer.yaw,MatrixRotateX(-.37f));
+        }
     }
     void canopy(const Trip& trip,const Stop& s,const Traffic& traffic,Font font) {
         Point forward{std::sin(trip.route.heading(s.at)),std::cos(trip.route.heading(s.at))};
@@ -2067,15 +2221,35 @@ struct World::Data {
         }
         for(int i=0;i<6;i++)part(0,h+.209f,-length*.19f+i*.145f,{1.14f,.011f,.027f},frame);
         if(cab) {
+            const bool classic=trip.bus.body!=BusBody::Standard;
+            const bool paz=trip.bus.body==BusBody::PazClassic;
             constexpr float bumperBase=.435f;
             const float faceTop=h*.974f;
             round((faceTop+bumperBase)*.5f,nose-.151f,trip.bus.width-.032f,
                   faceTop-bumperBase,.145f,paint,metal);
-            part(0,h*.75f,nose-.052f,{trip.bus.width*.852f,h*.336f,.045f},glass,Glass);
+            if(classic) {
+                for(float side:{-1.f,1.f}) {
+                    part(side*half*.43f,h*.74f,nose-.066f,{half*.82f,h*.288f,.052f},glass,Glass);
+                    part(side*half*.43f,h*.656f,nose-.028f,{half*.66f,.023f,.036f},frame);
+                }
+                part(0,h*.737f,nose-.035f,{paz?.107f:.061f,h*.295f,.047f},paint,metal);
+                part(0,h*.522f,nose+.064f,{trip.bus.width-.15f,.155f,.045f},accent,metal);
+            } else part(0,h*.75f,nose-.052f,{trip.bus.width*.852f,h*.336f,.045f},glass,Glass);
             part(0,h*.904f,nose-.018f,{1.85f,.23f,.037f},{39,46,48,255});
             round(.53f,nose-.02f,trip.bus.width-.13f,.19f,.113f,frame,PaintIvory);
             part(0,.927f,nose-.014f,{trip.bus.width-.12f,.46f,.13f},paint,metal);
             part(0,.923f,nose+.075f,{.42f,.11f,.039f},{215,217,197,255});
+            if(classic) {
+                part(0,paz?1.27f:1.04f,nose+.081f,{paz?1.21f:1.58f,paz?.42f:.27f,.048f},frame);
+                for(int line=0;line<(paz?5:3);++line)
+                    part(0,(paz?1.14f:.99f)+line*.066f,nose+.112f,
+                         {paz?1.12f:1.48f,.022f,.027f},{103,110,112,255});
+                part(0,.579f,nose+.112f,{trip.bus.width-.19f,paz?.183f:.13f,.099f},frame);
+                if(paz) {
+                    part(0,h*.907f,nose+.014f,{2.02f,.27f,.073f},accent,metal);
+                    part(0,h*.911f,nose+.055f,{.76f,.22f,.025f},{39,46,48,255});
+                }
+            }
             const float door=frontDoorCenter(length),doorWidth=frontDoorWidth(length);
             part(half*.56f,.40f,door,{half*.89f,.13f,doorWidth},frame);
             part(half*.49f,h*.81f,door,{.15f,h*.046f,doorWidth*.9f},{233,220,181,255});
@@ -2109,7 +2283,16 @@ struct World::Data {
         }
         for(const float side:{-1.f,1.f}) {
             if(cab) {
-                part(side*(half-.218f),.964f,nose+.01f,{.37f,.169f,.089f},trip.headlights?Color{255,245,208,255}:Color{159,170,175,255});
+                const bool lit=trip.headlights;
+                const auto lens=lit?Color{255,242,201,255}:Color{175,185,185,255};
+                if(trip.bus.body==BusBody::PazClassic) {
+                    const auto lamp=at(side*(half-.25f),1.17f,nose+.086f);
+                    object(roundCube,lit?Luminous:Plain,lamp,{.248f,.248f,.066f},lens,yaw,tilt);
+                    part(side*(half-.11f),1.45f,nose+.037f,{.104f,.084f,.057f},{221,142,54,255});
+                } else if(trip.bus.body==BusBody::LiazClassic) {
+                    for(float pair:{.26f,.49f})part(side*(half-pair),.984f,nose+.083f,{.19f,.142f,.064f},
+                                                  lens,lit?Luminous:Plain);
+                } else part(side*(half-.218f),.964f,nose+.01f,{.37f,.169f,.089f},lens,lit?Luminous:Plain);
                 part(side*(half+.08f),h*.839f,nose-.468f,{.23f,.067f,.105f},frame);
                 part(side*(half+.218f),h*.80f,nose-.45f,{.164f,.335f,.155f},frame);
                 part(side*(half+.219f),h*.799f,nose-.35f,{.137f,.281f,.039f},{167,177,183,255},Glass);
@@ -2249,9 +2432,6 @@ void World::look(Vector2 movement,float zoom) {
     if(!d.cameraMode)d.orbitDistance=std::clamp(d.orbitDistance-zoom*1.35f,8.f,27.f);
 }
 float World::viewHeading(float busYaw) const {return busYaw+data->viewYaw;}
-float World::viewElevation() const {
-    return cockpit()?data->viewPitch:-std::clamp(.244f-data->viewPitch,.065f,1.22f);
-}
 float World::surfaceHeight(Point p,bool allowDeck) const {
     return allowDeck?data->drivingY(p):data->height(p)+.028f;
 }
@@ -2286,23 +2466,14 @@ void World::followRoadHeight(Trip& trip,float dt) const {
     }
 }
 
-void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain) {
+Camera3D World::prepareView(const Trip& trip,float dt) {
     auto& d=*data;
     d.frameTime+=dt;
-    d.cachedTire=std::remainder(d.cachedTire+trip.signedSpeed()*dt/.461f,2*pi);
+    const auto p=trip.position;
     const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
     const Point right=rightOf(forward);
     const float viewAngle=viewHeading(trip.yaw);
     const Point view{std::sin(viewAngle),std::cos(viewAngle)};
-    const auto p=trip.position;
-    d.stream(p,view,viewDistance);
-    const auto shadowCenter=p+view*13;
-    highQuality=highQuality&&d.shadow.id!=0;
-    if(highQuality&&length(d.previousShadow-shadowCenter)>6)d.drawShadow({std::round(shadowCenter.x*4)/4,std::round(shadowCenter.z*4)/4});
-    const float shadowFlag=highQuality?1.f:0.f;
-    SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
-    SetShaderValueMatrix(d.shader,d.lightUniform,d.lightProjection);
-
     const float road=trip.heightKnown?trip.height:d.drivingY(p);
     if(d.snapCamera)d.driveHeight=road;
     else d.driveHeight=std::lerp(d.driveHeight,road,1-std::exp(-dt*12.0f));
@@ -2326,6 +2497,30 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     d.camera.position=Vector3Lerp(d.camera.position,eye,smooth);
     d.camera.target=Vector3Lerp(d.camera.target,look,smooth);
     d.snapCamera=false;
+    return d.camera;
+}
+
+void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain,DayPhase phase) {
+    auto& d=*data;
+    d.cachedTire=std::remainder(d.cachedTire+trip.signedSpeed()*dt/.461f,2*pi);
+    const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
+    const Point view=unit({d.camera.target.x-d.camera.position.x,d.camera.target.z-d.camera.position.z});
+    const auto p=trip.position;
+    d.stream(p,view,viewDistance);
+    const auto shadowCenter=p+view*13;
+    const Vector3 sun=phase==DayPhase::Evening?Vector3{-.972f,.218f,.086f}:phase==DayPhase::Night?Vector3{.31f,.68f,-.66f}:Sun;
+    const Vector4 daylight{sun.x,sun.y,sun.z,float(phase)};
+    SetShaderValue(d.shader,d.daylightUniform,&daylight,SHADER_UNIFORM_VEC4);
+    if(d.phase!=phase)d.previousShadow={1e6f,1e6f};
+    d.phase=phase;
+    highQuality=highQuality&&d.shadow.id!=0&&phase!=DayPhase::Night;
+    if(highQuality&&length(d.previousShadow-shadowCenter)>6)
+        d.drawShadow({std::round(shadowCenter.x*4)/4,std::round(shadowCenter.z*4)/4},sun);
+    const float shadowFlag=highQuality?1.f:0.f;
+    SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
+    SetShaderValueMatrix(d.shader,d.lightUniform,d.lightProjection);
+
+    const float road=trip.heightKnown?trip.height:d.drivingY(p);
     SetShaderValue(d.shader,d.cameraUniform,&d.camera.position,SHADER_UNIFORM_VEC3);
     SetShaderValue(d.shader,d.timeUniform,&d.frameTime,SHADER_UNIFORM_FLOAT);
     const auto nose=p+forward*(trip.bus.cabLength()*.48f);
@@ -2333,6 +2528,36 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.headLampUniform,&lamp,SHADER_UNIFORM_VEC4);
     SetShaderValue(d.shader,d.lampDirectionUniform,&forward,SHADER_UNIFORM_VEC2);
     SetShaderValue(d.shader,d.rainUniform,&rain,SHADER_UNIFORM_FLOAT);
+    std::array<Vector4,14> lights{};
+    int lightCount=0;
+    if(phase!=DayPhase::Day) {
+        const auto eye=Point{d.camera.position.x,d.camera.position.z};
+        struct LocalLamp {float range;Vector4 position;};
+        std::vector<LocalLamp> nearby;
+        const float strength=phase==DayPhase::Night?1.18f:.43f;
+        for(const auto& [key,chunk]:d.chunks) {
+            const Point offset{(chunk.x+.5f)*tileSize-eye.x,(chunk.z+.5f)*tileSize-eye.z};
+            if(length(offset)>295.f)continue;
+            for(const auto& light:chunk.lamps) {
+                const Point delta{light.x-eye.x,light.z-eye.z};
+                const float range=length(delta);
+                if(range<116.f&&dot(delta,view)>-18.f)nearby.push_back({range,{light.x,light.y,light.z,strength}});
+            }
+        }
+        for(const auto& car:traffic.all()) {
+            if(car.detached)continue;
+            const Point direction{std::sin(car.yaw),std::cos(car.yaw)};
+            const Point beam=car.position+direction*(vehicleSpec(car.kind).length*.5f+6.f);
+            const float range=length(beam-eye);
+            if(range<67.f)nearby.push_back({range+12.f,{beam.x,d.drivingY(car.position)+1.2f,beam.z,strength*.43f}});
+        }
+        lightCount=int(std::min(lights.size(),nearby.size()));
+        std::partial_sort(nearby.begin(),nearby.begin()+lightCount,nearby.end(),
+                          [](const LocalLamp& a,const LocalLamp& b){return a.range<b.range;});
+        for(int i=0;i<lightCount;++i)lights[i]=nearby[i].position;
+    }
+    SetShaderValue(d.shader,d.lampCountUniform,&lightCount,SHADER_UNIFORM_INT);
+    if(lightCount)SetShaderValueV(d.shader,d.lightsUniform,lights.data(),SHADER_UNIFORM_VEC4,lightCount);
 
     const auto tail=trip.trailerPosition();
     const Vector4 poses[]={{p.x,p.z,forward.x,forward.z},
@@ -2360,7 +2585,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const Vector3 solid{};
     SetShaderValue(d.shader,d.groundUniform,&solid,SHADER_UNIFORM_VEC3);
     for(int i=0;i<SurfaceCount;i++) {
-        if(i==Grass)continue;
+        if(i==Grass||(i==Luminous&&phase==DayPhase::Day))continue;
         d.finish(static_cast<Surface>(i));
         const float water=i==Water?1.f:0.f;
         SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
@@ -2370,7 +2595,10 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     }
     const float still=0;
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
-    for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))d.vehicle(car);
+    const auto* officer=traffic.officer();
+    for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))
+        d.vehicle(car,officer&&car.audioId==traffic.inspectionCar()&&length(officer->position-car.position)<2.05f);
+    if(officer)d.policeOfficer(*officer);
     d.landmarkNames(p,signFont);
     d.streetSigns(p,signFont);
     for(const auto& crossing:traffic.crossings())
@@ -2384,6 +2612,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         if(length(stop.road-p)<270.f)d.canopy(trip,stop,traffic,signFont);
     }
     if(d.cameraMode!=1)d.bus(trip);
+    d.drawSmoke();
     rlEnableBackfaceCulling();
     EndMode3D();
 }

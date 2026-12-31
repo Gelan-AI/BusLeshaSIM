@@ -12,6 +12,8 @@ https://wikiroutes.info/novokuznetsk?routes=15623
 https://wikiroutes.info/novokuznetsk?routes=68853
 https://wikiroutes.info/novokuznetsk?routes=34976
 https://wikiroutes.info/novokuznetsk?routes=68852
+https://wikiroutes.info/novokuznetsk?routes=15556
+https://wikiroutes.info/novokuznetsk?routes=15519
 The game uses OSRM-reconstructed geometry between published stops.
 
 Elevation tiles from the publicly available Mapzen Terrain Tiles dataset.
@@ -19,12 +21,12 @@ https://registry.opendata.aws/terrain-tiles/
 The land elevation in the simulated area is derived primarily from SRTM.
 SRTM courtesy of NASA, NGA and USGS.
 
-Building textures, fallback sky and vehicle menu illustrations are generated game assets.
+Vehicle menu illustrations show the game models or generated artwork.
 Vehicle roster references: https://fotobus.msk.ru/depot/1181 and https://fotobus.msk.ru/depot/6401
 The Russian public-address recordings were synthesized offline with Piper (ru_RU-irina-medium).
 https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium
 
-Visual references for modeled architecture in Novokuznetsk (reference only)
+Visual references for modeled architecture in Novokuznetsk
 https://commons.wikimedia.org/wiki/File:Novokuznetsk_railway_station_renovated.jpg
 https://commons.wikimedia.org/wiki/File:Novokuznetsk_DramaTheatre.jpg
 https://commons.wikimedia.org/wiki/File:Novokuznetsk-MetallurgovStreet-6.jpg
@@ -39,6 +41,26 @@ https://commons.wikimedia.org/wiki/File:Kuznetsk_fortress_003.jpg
 https://commons.wikimedia.org/wiki/File:BEL35967G.jpg
 https://commons.wikimedia.org/wiki/File:Дом_Байкалова.JPG
 
+Photographs reused as game textures
+Crops were perspective-corrected, color-adjusted, tiled or composited with the original game atlas.
+photo-station.jpg — Yegor Osin, CC0
+https://commons.wikimedia.org/wiki/File:Novokuznetsk_railway_station_renovated.jpg
+photo-theatre.jpg — JeanneMish, CC BY-SA 3.0
+https://commons.wikimedia.org/wiki/File:Novokuznetsk_DramaTheatre.jpg
+photo-cathedral.jpg and photo-fortress.jpg — Staselnik, CC BY-SA 3.0
+https://commons.wikimedia.org/wiki/File:Spaso-Preobrazhensky_Cathedral_01.jpg
+https://commons.wikimedia.org/wiki/File:Kuznetsk_fortress_003.jpg
+photo-museum.jpg — Yaroslav Belyaev, CC BY-SA 4.0
+https://commons.wikimedia.org/wiki/File:BEL35967G.jpg
+photo-metallurgov6.jpg and window details in panel.jpg, plaster.jpg, office.jpg and brickwall.jpg — JeanneMish, CC BY-SA 3.0
+https://commons.wikimedia.org/wiki/File:Novokuznetsk-MetallurgovStreet-6.jpg
+photo-kirova.jpg — Vyacheslav Bukharov, CC BY-SA 4.0
+https://commons.wikimedia.org/wiki/File:Novokuznetsk-2022_-_40.jpg
+Each named derivative texture is distributed under its stated license.
+https://creativecommons.org/licenses/by-sa/3.0/
+https://creativecommons.org/licenses/by-sa/4.0/
+https://creativecommons.org/publicdomain/zero/1.0/
+
 OpenStreetMap footprints used with those photographs
 https://www.openstreetmap.org/way/37030524
 https://www.openstreetmap.org/way/619066812
@@ -46,6 +68,9 @@ https://www.openstreetmap.org/way/78388978
 https://www.openstreetmap.org/way/68864296
 https://www.openstreetmap.org/way/68864302
 https://www.openstreetmap.org/way/539348867
+https://www.openstreetmap.org/way/81610197
+https://www.openstreetmap.org/way/89534076
+https://www.openstreetmap.org/way/89534078
 
 Photographic ground materials and sky panorama from Poly Haven, CC0
 https://polyhaven.com/a/asphalt_04
@@ -53,6 +78,14 @@ https://polyhaven.com/a/grass_ground
 https://polyhaven.com/a/concrete_pavement
 https://polyhaven.com/a/gravelly_sand
 https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+https://polyhaven.com/a/qwantani_sunset_puresky
+https://polyhaven.com/a/qwantani_night_puresky
+https://polyhaven.com/a/painted_metal_shutter
+https://polyhaven.com/a/rubber_tiles
+https://polyhaven.com/a/precast_concrete_wall
+https://polyhaven.com/a/worn_plaster_wall
+https://polyhaven.com/a/brick_wall_07
+https://polyhaven.com/a/metal_plate_02
 
 Passenger meshes and textures adapted from MakeHuman CC0 assets
 HM08 base mesh, macrodetails, system eyes, hair, eyebrows, casual outfits and shoes
@@ -60,6 +93,6 @@ Manuel Bastioni, Data Collection AB, Joel Palmius, Jonas Hauquier and MakeHuman 
 https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.ASSETS.md
 https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
 https://creativecommons.org/publicdomain/zero/1.0/
-The tree cutouts and the facade texture atlas were generated for this game.
+Tree cutouts are generated game assets.
 The cockpit foreground is a generated illustration with instruments drawn by the game.
 The theatre fountain follows the basin at https://www.openstreetmap.org/way/34329986

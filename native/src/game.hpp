@@ -73,7 +73,9 @@ struct Map {
     std::vector<Route> routes;
     explicit Map(std::span<const unsigned char> bytes);
 };
+enum class DayPhase { Day, Evening, Night };
 
+enum class BusBody { Standard, LiazClassic, PazClassic };
 struct Bus {
     const char* name;
     const char* type;
@@ -81,11 +83,12 @@ struct Bus {
     float length, width, height, wheelbase, rearAxle, frontSection, topSpeed, engine, mass;
     int capacity;
     Color paint, roof, accent;
+    BusBody body{};
     bool articulated() const { return frontSection>0; }
     float cabLength() const { return articulated()?frontSection:length; }
     float trailerLength() const { return length-cabLength(); }
 };
-extern const std::array<Bus,8> buses;
+extern const std::array<Bus,11> buses;
 float frontDoorCenter(float cabLength);
 float frontDoorWidth(float cabLength);
 struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; };
