@@ -89,15 +89,14 @@ int main(int argc,char** argv) {
     pavement.polygon(river,Ground::Water);
     pavement.road({-25,126},{300,126},8,Ground::Sidewalk);
     pavement.road({-25,126},{300,126},6,Ground::Asphalt);
-    pavement.stripe({-25,126},{300,126},.29f);
     auto at=[&](Point point) {
         return Ground(pavement.bytes()[std::size_t(point.z/252*GroundMask::resolution)*GroundMask::resolution+
                                        std::size_t(point.x/252*GroundMask::resolution)]);
     };
-    assert(at({120,126})==Ground::Stripe);
+    assert(at({120,126})==Ground::Asphalt);
     assert(at({120,130})==Ground::Asphalt);
     assert(at({120,133})==Ground::Sidewalk);
     assert(at({120,155})==Ground::Water);
     assert(at({20,20})==Ground::Grass);
-    std::cout<<"A single ground material per pixel at road, lane marking, sidewalk and river intersections\n";
+    std::cout<<"Ground materials verified at road, sidewalk and river intersections\n";
 }

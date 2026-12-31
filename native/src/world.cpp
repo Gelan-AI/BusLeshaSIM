@@ -16,10 +16,14 @@
 
 namespace {
 constexpr float tileSize=252;
+constexpr int terrainDivisions=12;
+constexpr float terrainStep=tileSize/terrainDivisions;
 constexpr float pi=3.141592654f;
+constexpr float paintHalfWidth=.09f;
+constexpr Color edgePaint{227,229,219,255},lanePaint{235,232,218,255};
 enum Surface {
     Panel,Plaster,Brickwall,Office,Asphalt,Concrete,Grass,Gravel,Roof,Brick,
-    Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,Plain,SurfaceCount
+    Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,Plain,RoadPaint,SurfaceCount
 };
 const char* materials[]={"panel","plaster","brickwall","office","asphalt","concrete","grass","gravel",
                          "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water"};
@@ -86,6 +90,7 @@ uniform vec2 finish;
 uniform float water;
 uniform float tick;
 uniform float shadows;
+uniform int roadPaint;
 uniform vec4 busPose[2];
 uniform vec4 busSize;
 uniform vec2 gait;
@@ -145,7 +150,6 @@ vec3 groundColor(int cover,vec2 p,vec2 mx,vec2 my) {
         return stone*vec3(.60,.62,.65)*(.67+wear*.54);
     }
     if(cover==4)return textureGrad(sidewalkMaterial,p/4.2,mx/4.2,my/4.2).rgb*.72;
-    if(cover==7)return textureGrad(asphaltMaterial,p/3.,mx/3.,my/3.).rrr*1.14;
     return textureGrad(waterMaterial,p/13.+vec2(.019,.011)*tick,mx/13.,my/13.).rgb*vec3(.63,.76,.83);
 }
 int groundId(ivec2 cell,ivec2 size) {
@@ -168,11 +172,6 @@ void main(){
         vec2 f=fract(pixel);
         int a=groundId(q,size), b=groundId(q+ivec2(1,0),size);
         int c=groundId(q+ivec2(0,1),size), e=groundId(q+ivec2(1,1),size);
-        vec4 codes=vec4(a,b,c,e);
-        vec4 weights=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
-        vec4 lineWeights=weights*step(vec4(8.),codes);
-        float coverage=dot(lineWeights,vec4(1.));
-        a=a>=8?3:a; b=b>=8?3:b; c=c>=8?3:c; e=e>=8?3:e;
         vec3 base=groundColor(a,p,mx,my);
         if(a!=b||a!=c||a!=e){
             vec3 t0=a==b?base:groundColor(b,p,mx,my);
@@ -180,15 +179,9 @@ void main(){
             vec3 t2=a==e?base:c==e?t1:b==e?t0:groundColor(e,p,mx,my);
             base=mix(mix(base,t0,f.x),mix(t1,t2,f.x),f.y);
         }
-        if(coverage>.48){
-            float dist=abs(dot(codes-128.,lineWeights))*.01/coverage;
-            float blur=clamp(.42*max(length(mx),length(my)),.008,.20);
-            float paint=(1.-smoothstep(.078-blur,.078+blur,dist))*smoothstep(.48,.95,coverage);
-            base=mix(base,vec3(.69,.68,.62)*(.68+base.r),paint*(1.-smoothstep(70.,170.,d)));
-        }
         texel=vec4(base,1.);
         int cover=f.y<.5?(f.x<.5?a:b):(f.x<.5?c:e);
-        pavement=(cover==3||cover==7)?1.:0.;
+        pavement=cover==3?1.:0.;
         if(pavement>.5)properties=vec2(.055,.81);
         if(cover==6){liquid=1.;properties=vec2(.47,.35);}
     } else {
@@ -251,6 +244,7 @@ void main(){
     vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
     float haze=1.-exp(-pow(d*.00148,1.18));
     vec3 fog=mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall);
+    if(roadPaint==1&&groundTile.z<=0.)texel.a*=1.-smoothstep(100.,180.,d);
     finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
 // Keep the same terrain-mask format in the compatibility renderer. One sample
@@ -276,6 +270,7 @@ uniform vec2 gait;
 uniform int foliage;
 uniform float water;
 uniform float tick;
+uniform int roadPaint;
 out vec4 finalColor;
 void main(){
     vec4 texel;
@@ -287,10 +282,7 @@ void main(){
         else if(cover==2.0||cover==5.0)base=texture(gravelMaterial,p/8.0).rgb*.66;
         else if(cover==4.0)base=texture(sidewalkMaterial,p/4.2).rgb*.8;
         else if(cover==6.0)base=texture(waterMaterial,p/13.0+vec2(.019,.011)*tick).rgb*.8;
-        else {
-            base=texture(asphaltMaterial,p/7.0).rgb*.66;
-            if(cover==7.0||(cover>=120.0&&cover<=136.0))base=mix(base,vec3(.74,.72,.68),.85);
-        }
+        else base=texture(asphaltMaterial,p/7.0).rgb*.66;
         texel=vec4(base,1.0);
     } else {
         texel=texture(texture0,uv+vec2(.02,.012)*tick*water)*color*colDiffuse;
@@ -309,6 +301,7 @@ void main(){
     float beam=headLamp.w*smoothstep(.3,1.3,front)*(1.-smoothstep(8.,50.,front))*
         (1.-smoothstep(1.+max(0.,front)*.12,2.+max(0.,front)*.24,side))*(1.-smoothstep(.9,4.,abs(worldPos.y-headLamp.y)));
     vec3 lit=texel.rgb*(lighting*(1.-rainfall*.30)+beam*vec3(.82,.71,.50));
+    if(roadPaint==1&&groundTile.z<=0.0)texel.a*=1.-smoothstep(100.,180.,length(cameraPos-worldPos));
     finalColor=vec4(mix(lit,mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall),haze),texel.a);
 })";
 
@@ -393,6 +386,38 @@ using Batch=std::array<Geometry,SurfaceCount>;
 void horizontal(Geometry& b,Vector3 a,Vector3 c,Vector3 d,Color color,float repeat) {
     auto uv=[repeat](Vector3 p){return Vector2{p.x/repeat,p.z/repeat};};
     b.tri(a,c,d,uv(a),uv(c),uv(d),color,true);
+}
+struct PaintPolygon {
+    std::array<Point,10> points{};
+    std::size_t count{};
+};
+PaintPolygon clipPaint(const PaintPolygon& shape,Point normal,float limit) {
+    PaintPolygon result;
+    if(shape.count<3)return result;
+    Point start=shape.points[shape.count-1];
+    float before=limit-dot(normal,start);
+    for(std::size_t i=0;i<shape.count;++i) {
+        const Point end=shape.points[i];
+        const float after=limit-dot(normal,end);
+        if((before<0.f)!=(after<0.f))
+            result.points[result.count++]=start+(end-start)*(before/(before-after));
+        if(after>=0.f)result.points[result.count++]=end;
+        start=end;
+        before=after;
+    }
+    return result;
+}
+Point paintJoin(Point incoming,Point outgoing) {
+    const Point miter=rightOf(incoming+outgoing);
+    const float scale=1.f+dot(incoming,outgoing);
+    return scale>.7f?miter*(1.f/scale):rightOf(outgoing);
+}
+void paintDashes(float first,float last,float pathAt,auto emit) {
+    constexpr float period=11.f,dashLength=4.f;
+    for(float dash=std::floor((pathAt+first)/period)*period-pathAt;dash<last;dash+=period) {
+        const float a=std::max(first,dash),b=std::min(last,dash+dashLength);
+        if(b>a+.001f)emit(a,b);
+    }
 }
 void box(Geometry& buffer,Vector3 b,Vector3 size,Color color) {
     const auto [x,y,z]=b;const auto [w,h,d]=size;
@@ -907,7 +932,7 @@ struct World::Data {
     RenderTexture2D shadow{};
     Matrix lightProjection{};
     Point previousShadow{1e6f,1e6f};
-    int dentUniform{},extentUniform{},shadowsUniform{},lightUniform{},finishUniform{},groundUniform{},currentFinish=-1;
+    int dentUniform{},extentUniform{},shadowsUniform{},lightUniform{},finishUniform{},groundUniform{},roadPaintUniform{},currentFinish=-1;
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
@@ -959,6 +984,7 @@ struct World::Data {
         shader.locs[SHADER_LOC_MATRIX_NORMAL]=GetShaderLocation(shader,"matNormal");
         shader.locs[SHADER_LOC_MAP_EMISSION]=GetShaderLocation(shader,"shadowMap");
         groundUniform=GetShaderLocation(shader,"groundTile");
+        roadPaintUniform=GetShaderLocation(shader,"roadPaint");
         shader.locs[SHADER_LOC_MAP_METALNESS]=GetShaderLocation(shader,"grassMaterial");
         shader.locs[SHADER_LOC_MAP_NORMAL]=GetShaderLocation(shader,"asphaltMaterial");
         shader.locs[SHADER_LOC_MAP_ROUGHNESS]=GetShaderLocation(shader,"sidewalkMaterial");
@@ -980,7 +1006,7 @@ struct World::Data {
         for(int i=0;i<SurfaceCount;i++) {
             surface[i]=LoadMaterialDefault();surface[i].shader=shader;
             SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
-            if(i==Plain)continue;
+            if(i==Plain||i==RoadPaint)continue;
             textures[i]=root.texture(i==Leaves?"trees.png":std::string(materials[i])+".jpg");
             if(!textures[i].id)continue;
             GenTextureMipmaps(&textures[i]);
@@ -1068,7 +1094,7 @@ struct World::Data {
         UnloadShader(shader);
     }
     float height(Point p)const{
-        constexpr float cell=tileSize/12;
+        constexpr float cell=terrainStep;
         const Point start{std::floor(p.x/cell)*cell,std::floor(p.z/cell)*cell};
         const Point local=(p-start)*(1/cell);
         const float h0=map.terrain.at(start),h1=map.terrain.at(start+Point{cell,cell});
@@ -1133,57 +1159,19 @@ struct World::Data {
             const auto segments=[&](auto action) {
                 for(const auto* road:roads) {
                     if(road->detail)continue;
-                    float lineAt=0;
                     for(std::size_t i=1;i<road->points.size();++i) {
                         auto a=road->points[i-1],b=road->points[i];
-                        const float distance=length(a-b);
-                        if(distance>.075f)action(std::clamp(int(road->kind),0,6),a,b,lineAt,distance);
-                        lineAt+=distance;
+                        if(length(a-b)>.075f)action(std::clamp(int(road->kind),0,6),a,b);
                     }
                 }
             };
-            segments([&](int kind,Point a,Point b,float,float) {
+            segments([&](int kind,Point a,Point b) {
                 if(kind==6)mask.road(a,b,roadW[kind]*.5f,Ground::Rail);
                 else mask.road(a,b,roadW[kind]*.5f+(kind>0?1.2f:0),Ground::Sidewalk);
             });
-            segments([&](int kind,Point a,Point b,float,float){
+            segments([&](int kind,Point a,Point b){
                 if(kind>0&&kind<6)mask.road(a,b,roadW[kind]*.5f,Ground::Asphalt);
             });
-            segments([&](int kind,Point a,Point b,float at,float distance) {
-                if(kind<3||kind>=6)return;
-                if(!Bounds{std::min(a.x,b.x)-12,std::min(a.z,b.z)-12,
-                           std::max(a.x,b.x)+12,std::max(a.z,b.z)+12}.touches(bounds))return;
-                const auto direction=(b-a)*(1/distance);
-                const auto side=rightOf(direction)*(roadW[kind]*.5f-.5f);
-                mask.laneLine(a+side,b+side);
-                mask.laneLine(a-side,b-side);
-                for(float start=std::floor(at/11.f)*11.f-at;start<distance;start+=11.f) {
-                    const auto from=std::max(0.f,start),to=std::min(distance,start+3.1f);
-                    if(to>from)mask.laneLine(a+direction*from,a+direction*to);
-                }
-            });
-            for(auto* crossing:cell->props) {
-                if(crossing->kind!=2&&crossing->kind!=3)continue;
-                const auto point=crossing->points.front();
-                float nearest=5.f,halfWidth=0;
-                Point axis{},center{};
-                for(auto* road:roads) {
-                    if(road->kind<1||road->kind>5||road->detail)continue;
-                    for(std::size_t i=1;i<road->points.size();++i) {
-                        auto a=road->points[i-1],edge=road->points[i]-a;
-                        auto p=a+edge*std::clamp(dot(point-a,edge)/std::max(dot(edge,edge),.001f),0.f,1.f);
-                        if(length(p-point)>=nearest)continue;
-                        nearest=length(p-point);
-                        axis=unit(edge);
-                        halfWidth=roadW[road->kind]*.5f;
-                        center=p;
-                    }
-                }
-                for(float x=.56f-halfWidth;x<halfWidth;x+=1.04f) {
-                    auto p=center+rightOf(axis)*x;
-                    mask.stripe(p-axis*1.72f,p+axis*1.72f,.26f);
-                }
-            }
         }
         Image image{const_cast<std::uint8_t*>(mask.bytes().data()),GroundMask::resolution,GroundMask::resolution,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
         Texture2D tex=LoadTextureFromImage(image);
@@ -1192,17 +1180,89 @@ struct World::Data {
         return tex;
     }
     void terrain(Batch& batch,Bounds b) const {
-        constexpr int subdivisions=12;
-        constexpr float step=tileSize/subdivisions;
         auto shade=[](Point p) {
             auto n=.82f+std::sin(p.x*.027f+p.z*.016f)*.04f+std::cos(p.x*.012f-p.z*.021f)*.09f;
             return shift({168,165,148,255},n);
         };
-        for(int z=0;z<subdivisions;z++)for(int x=0;x<subdivisions;x++) {
-            Point a{b.left+x*step,b.top+z*step},b0{a.x+step,a.z},c{a.x+step,a.z+step},d{a.x,a.z+step};
+        for(int z=0;z<terrainDivisions;z++)for(int x=0;x<terrainDivisions;x++) {
+            Point a{b.left+x*terrainStep,b.top+z*terrainStep};
+            Point b0{a.x+terrainStep,a.z},c{a.x+terrainStep,a.z+terrainStep},d{a.x,a.z+terrainStep};
             auto p=[&](Point q){return v3(q,height(q));};
             horizontal(batch[Grass],p(a),p(d),p(c),shade(a),4.4f);
             horizontal(batch[Grass],p(a),p(c),p(b0),shade(a),4.4f);
+        }
+    }
+    void terrainPaint(Geometry& out,Bounds tileBounds,Point a,Point b,Point sideA,Point sideB,Color tint) const {
+        const PaintPolygon ribbon{{a-sideA,b-sideB,b+sideB,a+sideA},4};
+        Bounds box{a.x,a.z,a.x,a.z};
+        for(std::size_t i=0;i<ribbon.count;++i) {
+            const auto v=ribbon.points[i];
+            box={std::min(box.left,v.x),std::min(box.top,v.z),std::max(box.right,v.x),std::max(box.bottom,v.z)};
+        }
+        if(!box.touches(tileBounds))return;
+        const auto raised=[&](Point p){return v3(p,height(p)+.028f);};
+        // Clip against both triangles of each terrain cell, so paint follows the surface even on a crest.
+        for(float x=std::floor(std::max(box.left,tileBounds.left)/terrainStep)*terrainStep;
+            x<std::min(box.right,tileBounds.right);x+=terrainStep) {
+            const auto column=clipPaint(clipPaint(ribbon,{-1.f,0.f},-x),{1.f,0.f},x+terrainStep);
+            for(float z=std::floor(std::max(box.top,tileBounds.top)/terrainStep)*terrainStep;
+                z<std::min(box.bottom,tileBounds.bottom);z+=terrainStep) {
+                const auto cell=clipPaint(clipPaint(column,{0.f,-1.f},-z),{0.f,1.f},z+terrainStep);
+                for(float sign:{-1.f,1.f}) {
+                    const auto half=clipPaint(cell,{sign,-sign},sign*(x-z));
+                    for(std::size_t i=2;i<half.count;++i)
+                        horizontal(out,raised(half.points[0]),raised(half.points[i-1]),raised(half.points[i]),tint,1.f);
+                }
+            }
+        }
+    }
+    void groundPaint(Geometry& out,Bounds extent,const ChunkIndex& cell,const std::vector<const Feature*>& roads) const {
+        for(const auto* road:roads) {
+            if(road->detail||road->kind<3||road->kind>5)continue;
+            const auto& points=road->points;
+            const float edge=roadW[road->kind]*.5f-.5f;
+            float pathAt=0.f;
+            for(std::size_t i=1;i<points.size();++i) {
+                const Point a=points[i-1],b=points[i];
+                const float distance=length(b-a);
+                const float at=pathAt;
+                pathAt+=distance;
+                if(distance<.075f||!Bounds{std::min(a.x,b.x)-12.f,std::min(a.z,b.z)-12.f,
+                   std::max(a.x,b.x)+12.f,std::max(a.z,b.z)+12.f}.touches(extent))continue;
+                const Point direction=(b-a)*(1.f/distance);
+                const Point normal=rightOf(direction);
+                const Point begin=i>1?paintJoin(unit(a-points[i-2]),direction):normal;
+                const Point end=i+1<points.size()?paintJoin(direction,unit(points[i+1]-b)):normal;
+                for(float side:{-edge,edge})
+                    terrainPaint(out,extent,a+begin*side,b+end*side,begin*paintHalfWidth,end*paintHalfWidth,edgePaint);
+                paintDashes(0.f,distance,at,[&](float from,float to) {
+                    const Point fromSide=(from<.001f?begin:normal)*paintHalfWidth;
+                    const Point toSide=(to>distance-.001f?end:normal)*paintHalfWidth;
+                    terrainPaint(out,extent,a+direction*from,a+direction*to,fromSide,toSide,lanePaint);
+                });
+            }
+        }
+        for(const auto* crossing:cell.props) {
+            if(crossing->kind!=2&&crossing->kind!=3)continue;
+            const Point point=crossing->points.front();
+            float nearest=5.f,halfWidth=0.f;
+            Point axis{},center{};
+            for(const auto* road:roads) {
+                if(road->kind<1||road->kind>5||road->detail)continue;
+                for(std::size_t i=1;i<road->points.size();++i) {
+                    const Point a=road->points[i-1],edge=road->points[i]-a;
+                    if(dot(edge,edge)<.001f)continue;
+                    const Point p=a+edge*std::clamp(dot(point-a,edge)/dot(edge,edge),0.f,1.f);
+                    const float distance=length(p-point);
+                    if(distance>=nearest)continue;
+                    nearest=distance;axis=unit(edge);halfWidth=roadW[road->kind]*.5f;center=p;
+                }
+            }
+            const Point across=rightOf(axis);
+            for(float x=.6f-halfWidth;x<halfWidth-.33f;x+=1.04f) {
+                const Point p=center+across*x;
+                terrainPaint(out,extent,p-axis*1.72f,p+axis*1.72f,across*.26f,across*.26f,edgePaint);
+            }
         }
     }
     void roadStrip(Geometry& buffer,Point a,Point b,float wa,float wb,float offset,Color tint,float y,const Feature& road,float repeat) const {
@@ -1332,15 +1392,24 @@ struct World::Data {
                 Color pavement=kind==0?Color{161,155,145,255}:kind==6?Color{161,154,147,255}:Color{102,105,109,255};
                 roadStrip(batch[surfaceKind],a,c,width,width,0,pavement,floor,f,9);
                 if((kind>2||f.detail)&&kind>0&&kind<6) {
+                    const Point lateral=rightOf(direction);
+                    const float limit=std::min(distance,b+16.f);
+                    const float yA=deck(a,f)+floor+.025f,yB=deck(c,f)+floor+.025f;
+                    const auto stripe=[&](float start,float end,float offset,Color tint) {
+                        const auto point=[&](float along,float side) {
+                            const float height=std::lerp(yA,yB,(along-b)/(limit-b));
+                            return v3(previous+direction*along+lateral*(offset+side),height);
+                        };
+                        const auto a0=point(start,-paintHalfWidth),a1=point(start,paintHalfWidth);
+                        const auto b0=point(end,-paintHalfWidth),b1=point(end,paintHalfWidth);
+                        horizontal(batch[RoadPaint],a0,b0,b1,tint,1.f);
+                        horizontal(batch[RoadPaint],a0,b1,a1,tint,1.f);
+                    };
                     for(float side:{-1.f,1.f}) {
-                        roadStrip(batch[Plain],a,c,.089f,.089f,(width-.46f)*side,{227,229,219,255},floor+.032f,f,1);
+                        stripe(b,limit,(width-.46f)*side,edgePaint);
                         if(f.detail)roadStrip(batch[Concrete],a,c,.097f,.097f,(width+1.40f)*side,{150,154,158,255},floor+.105f,f,4);
                     }
-                    for(float k=std::floor((pathAt+b)/11)*11-pathAt;k<b+16&&k<distance;k+=11) {
-                        auto from=std::max(b,k),to=std::min({distance,b+16,k+3.1f});
-                        if(to<=from)continue;
-                        roadStrip(batch[Plain],previous+direction*from,previous+direction*to,.095f,.095f,0,{235,232,218,255},floor+.035f,f,1);
-                    }
+                    paintDashes(b,limit,pathAt,[&](float from,float to){stripe(from,to,0.f,lanePaint);});
                 }
                 if(kind==6)for(float side:{-.73f,.73f})
                     roadStrip(batch[Plain],a,c,.06f,.06f,side,{123,120,112,255},floor+.065f,f,1);
@@ -1514,6 +1583,7 @@ struct World::Data {
             const auto& land=c.land.empty()?c.baseLand:c.land;
             const auto& water=c.water.empty()?c.baseWater:c.water;
             const auto& roads=c.roads.empty()?c.baseRoads:c.roads;
+            groundPaint(batch[RoadPaint],b,c,roads);
             for(const auto* road:roads) {
                 if(road->detail) {
                     roadMesh(batch,*road,b);
@@ -1615,6 +1685,8 @@ struct World::Data {
         currentFinish=material;
         int foliage=material==Leaves;
         SetShaderValue(shader,foliageUniform,&foliage,SHADER_UNIFORM_INT);
+        const int painted=material==RoadPaint;
+        SetShaderValue(shader,roadPaintUniform,&painted,SHADER_UNIFORM_INT);
         Vector2 value{.027f,.91f};
         if(material==Glass)value={.75f,.15f};
         else if(material==PaintBlue||material==PaintIvory)value={.31f,.29f};
