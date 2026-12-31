@@ -37,6 +37,15 @@ Point segmentPoint(Point p,Point a,Point b) {
     Point ab=b-a;
     return a+ab*std::clamp(dot(p-a,ab)/std::max(.0001f,dot(ab,ab)),0.0f,1.0f);
 }
+bool insideFootprint(Point p,const Feature& item) {
+    if(!item.bounds.contains(p)||item.points.size()<4)return false;
+    bool inside=false;
+    for(std::size_t i=1;i<item.points.size();++i) {
+        const auto a=item.points[i-1],b=item.points[i];
+        if((a.z>p.z)!=(b.z>p.z)&&p.x<a.x+(b.x-a.x)*(p.z-a.z)/(b.z-a.z))inside=!inside;
+    }
+    return inside;
+}
 Point along(const Route& route,float progress) {
     if(progress<0)return route.shape.front()+heading(route.heading(0))*progress;
     if(progress>route.distances.back())return route.shape.back()+heading(route.heading(route.distances.back()))*(progress-route.distances.back());
@@ -100,8 +109,9 @@ void vehicleImpact(Vehicle& car,Point impulse,Point point) {
     const float lever=std::min(.68f,spec.height*.39f);
     const float inertia=(spec.height*spec.height+spec.width*spec.width)/12.f;
     car.rollSpeed=std::clamp(car.rollSpeed+lateral*lever/(inertia+.24f)*.79f,-13.f,13.f);
-    car.detached=car.detached||intensity>1.0f;
-    if(car.detached)car.detachedTime=0;
+    const bool wasDetached=car.detached;
+    car.detached=wasDetached||intensity>1.0f;
+    if(car.detached&&(!wasDetached||!car.patrol()))car.detachedTime=0;
     if(intensity>.7f) {car.hornTime=.47f+std::min(.37f,intensity*.034f);car.hornCooldown=3.6f;}
 }
 
@@ -132,19 +142,41 @@ Traffic::Traffic(const Map& map,const Route& route):map_(map),route_(route),patt
     }
     for(const auto& item:map_.props) {
         if(item.kind==2||item.kind==3)continue; // Painted pedestrian crossings
-        staticCells[key(grid(item.points.front().x),grid(item.points.front().z))].push_back(&item);
+        for(int x=grid(item.bounds.left-1);x<=grid(item.bounds.right+1);++x)
+            for(int z=grid(item.bounds.top-1);z<=grid(item.bounds.bottom+1);++z)
+                staticCells[key(x,z)].push_back(&item);
     }
-    for(const auto& way:map_.localRoads) {
-        if(way.kind>5||way.kind==1||way.points.size()<2||way.detail)continue;
-        crossingRoads.push_back(&way);
+    const auto indexSpans=[&](Point a,Point b,float radius,bool carriageway) {
+        for(int x=grid(std::min(a.x,b.x)-radius);x<=grid(std::max(a.x,b.x)+radius);++x)
+            for(int z=grid(std::min(a.z,b.z)-radius);z<=grid(std::max(a.z,b.z)+radius);++z) {
+                auto& cell=pedestrianCells[key(x,z)];
+                (carriageway?cell.roads:cell.paths).push_back({a,b,radius});
+            }
+    };
+    for(const auto* layer:{&map_.roads,&map_.localRoads,&map_.extraRoads})for(const auto& way:*layer) {
+        if(way.kind<1||way.kind>5||way.points.size()<2||way.detail)continue;
+        if(layer!=&map_.roads&&way.kind>1)crossingRoads.push_back(&way);
+        for(std::size_t i=1;i<way.points.size();++i) {
+            const auto a=way.points[i-1],b=way.points[i];
+            if(length(b-a)<.5f)continue;
+            const float edge=roadWidths[way.kind]*.5f;
+            indexSpans(a,b,edge+.28f,true);
+            if(layer==&map_.roads)continue;
+            const auto side=rightOf(unit(b-a))*(edge+.86f);
+            indexSpans(a+side,b+side,0.f,false);
+            indexSpans(a-side,b-side,0.f,false);
+        }
+    }
+    for(const auto& path:map_.walkways) {
+        if(path.kind==2)continue;
+        for(std::size_t i=1;i<path.points.size();++i)indexSpans(path.points[i-1],path.points[i],0.f,false);
     }
     for(const auto& prop:map_.props) {
         if(prop.kind!=2&&prop.kind!=3)continue;
         const auto point=prop.points.front();
         float nearest=5.f;
         Crossing best{};
-        constexpr float width[]{.7f,2.7f,3.65f,4.65f,6.6f,8.15f};
-        for(const auto& roadRef:map_.localRoads) {
+        for(const auto* layer:{&map_.localRoads,&map_.extraRoads,&map_.roads})for(const auto& roadRef:*layer) {
             const auto* road=&roadRef;
             if(road->kind<1||road->kind>5||road->detail||
                !road->bounds.touches({point.x-5,point.z-5,point.x+5,point.z+5}))continue;
@@ -154,7 +186,7 @@ Traffic::Traffic(const Map& map,const Route& route):map_(map),route_(route),patt
                 const auto distance=length(close-point);
                 if(distance>=nearest)continue;
                 nearest=distance;
-                best={close,unit(b-a),width[road->kind],random()*41.f,prop.kind==3};
+                best={close,unit(b-a),roadWidths[road->kind]*.5f,random()*41.f,prop.kind==3};
             }
         }
         if(best.halfWidth>0)crosswalks.push_back(best);
@@ -314,8 +346,8 @@ void Traffic::move(Vehicle& c,const Trip& trip,float dt) {
 }
 void Traffic::patrol(const Trip& trip,float dt) {
     if(policeState==Police::None)return;
-    const auto count=std::count_if(vehicles.begin(),vehicles.end(),[](const Vehicle& car){return car.patrol()&&!car.detached;});
-    const auto wanted=std::min(5u,1u+(citationCount-1u)/2u);
+    const auto count=activePatrols();
+    const auto wanted=std::min(patrolLimit,(citationCount+1u)/2u);
     responseTime-=dt;
     if(count<wanted&&responseTime<=0.f) {
         Vehicle car;
@@ -370,9 +402,14 @@ void Traffic::patrol(const Trip& trip,float dt) {
     stopTime=checking?stopTime+dt:0.f;
     if(stopTime>8.f) {
         policeState=Police::None;
-        std::erase_if(vehicles,[](const Vehicle& car){return car.patrol();});
+        std::erase_if(vehicles,[](const Vehicle& car){return car.patrol()&&!car.detached;});
         pursuit.clear();
     }
+}
+unsigned Traffic::activePatrols() const {
+    return unsigned(std::count_if(vehicles.begin(),vehicles.end(),[](const Vehicle& car) {
+        return car.patrol()&&!car.detached;
+    }));
 }
 std::size_t Traffic::audible(Point ear,std::span<TrafficNoise> output,float listenerHeading) const {
     std::size_t count=0;
@@ -405,67 +442,107 @@ void Traffic::cite(Violation reason) {
         responseTime=9.f;
     }
 }
+bool Traffic::onCarriageway(Point point) const {
+    const auto cell=pedestrianCells.find(key(grid(point.x),grid(point.z)));
+    if(cell==pedestrianCells.end())return false;
+    return std::any_of(cell->second.roads.begin(),cell->second.roads.end(),[&](const WalkSpan& road) {
+        return length(point-segmentPoint(point,road.a,road.b))<road.halfWidth;
+    });
+}
+
+bool Traffic::clearFootpath(Point a,Point b) const {
+    const int steps=std::max(1,int(std::ceil(length(b-a)/.45f)));
+    for(int i=0;i<=steps;++i) {
+        const auto point=a+(b-a)*(float(i)/steps);
+        if(onCarriageway(point))return false;
+        const auto cell=staticCells.find(key(grid(point.x),grid(point.z)));
+        if(cell==staticCells.end())continue;
+        for(const auto* item:cell->second) {
+            if(item->kind==15&&item->points.size()>1) {
+                for(std::size_t edge=1;edge<item->points.size();++edge)
+                    if(length(point-segmentPoint(point,item->points[edge-1],item->points[edge]))<.31f)return false;
+            } else if(insideFootprint(point,*item))return false;
+        }
+    }
+    return true;
+}
+Point Traffic::stopFootway(const Trip& trip,Point desired) const {
+    const auto anchor=trip.stop().shelter(heading(trip.route.heading(trip.stop().at)));
+    if(clearFootpath(anchor,desired))return desired;
+    // Keep the walk on the platform side of any junction, driveway or fence.
+    const auto delta=desired-anchor;
+    const float span=length(delta);
+    if(span<.2f||!clearFootpath(anchor,anchor))return anchor;
+    float lower=0.f,upper=1.f;
+    for(int i=0;i<5;++i) {
+        const float estimate=(lower+upper)*.5f;
+        if(clearFootpath(anchor,anchor+delta*estimate))lower=estimate;
+        else upper=estimate;
+    }
+    return anchor+delta*lower;
+}
+
+void Traffic::spawnPedestrians(const Trip& trip) {
+    constexpr std::size_t population=30;
+    for(std::size_t i=0;i<crosswalks.size()&&pedestrians.size()<population;++i) {
+        const auto& crossing=crosswalks[i];
+        if(length(crossing.center-trip.position)>105||std::any_of(pedestrians.begin(),pedestrians.end(),
+            [i](const StreetPerson& person){return person.phase!=WalkPhase::AlongPath&&person.crossing==i;}))continue;
+        const auto side=rightOf(crossing.along)*(random()<.5f?-1.f:1.f);
+        const auto curb=crossing.center+side*(crossing.halfWidth+1.18f);
+        const auto farCurb=crossing.center-side*(crossing.halfWidth+1.18f);
+        if(!clearFootpath(curb,curb)||!clearFootpath(farCurb,farCurb))continue;
+        auto from=curb+crossing.along*(2.f+random()*5.f);
+        auto exit=farCurb-crossing.along*(4.f+random()*7.f);
+        if(!clearFootpath(from,curb))from=curb;
+        if(!clearFootpath(farCurb,exit))exit=farCurb;
+        pedestrians.push_back({from,curb,farCurb,exit,{},angle(farCurb-curb),0,0,unsigned(random()*1000),i,WalkPhase::Approach});
+    }
+    if(pedestrians.size()>=population)return;
+    for(const auto& stop:route_.stops) {
+        if(length(stop.road-trip.position)>90.f)continue;
+        const auto axis=heading(route_.heading(stop.at));
+        const auto curb=stop.shelter(axis);
+        const auto from=curb+axis*(random()<.5f?-1.f:1.f)*(8.f+random()*10.f);
+        if(!clearFootpath(from,curb))continue;
+        pedestrians.push_back({from,{},curb,{},{},angle(curb-from),0,0,unsigned(random()*1000),0,WalkPhase::AlongPath});
+        break;
+    }
+    for(int attempt=0;attempt<24&&pedestrians.size()<population;++attempt) {
+        const auto p=trip.position;
+        const float angleAround=random()*2.f*Pi;
+        const auto search=p+heading(angleAround)*(20.f+random()*80.f);
+        const auto cell=pedestrianCells.find(key(grid(search.x),grid(search.z)));
+        if(cell==pedestrianCells.end()||cell->second.paths.empty())continue;
+        const auto& paths=cell->second.paths;
+        const auto& path=paths[std::size_t(random()*paths.size())];
+        const float span=length(path.b-path.a);
+        if(span<4.2f)continue;
+        const auto direction=(path.b-path.a)*(1.f/span);
+        const float journey=std::min(span-.4f,11.f+random()*21.f);
+        Point from=path.a+direction*(.2f+random()*(span-.4f-journey)),to=from+direction*journey;
+        if(random()<.5f)std::swap(from,to);
+        if(length(from-p)>108.f||length(from-p)<11.f||!clearFootpath(from,to))continue;
+        if(std::any_of(pedestrians.begin(),pedestrians.end(),
+                       [&](const StreetPerson& person){return length(person.position-from)<4.f;}))continue;
+        pedestrians.push_back({from,{},to,{},{},angle(to-from),0,0,unsigned(random()*1000),0,WalkPhase::AlongPath});
+        return;
+    }
+}
+
 void Traffic::updatePeople(const Trip& trip,float dt) {
+    const auto forward=heading(trip.yaw);
+    const Point nose=trip.position+forward*(trip.bus.cabLength()*.48f);
     for(std::size_t i=0;i<crosswalks.size();++i) {
         const auto& crossing=crosswalks[i];
-        const Point nose=trip.position+heading(trip.yaw)*(trip.bus.cabLength()*.48f);
         const auto relative=nose-crossing.center;
-        const bool atLine= !trip.elevated&&!trip.falling&&std::abs(dot(relative,crossing.along))<1.5f&&
-            std::abs(dot(relative,rightOf(crossing.along)))<crossing.halfWidth&&
-            std::abs(dot(crossing.along,heading(trip.yaw)))>.65f;
+        const bool atLine=!trip.elevated&&!trip.falling&&std::abs(dot(relative,crossing.along))<1.5f&&
+            std::abs(dot(relative,rightOf(crossing.along)))<crossing.halfWidth&&std::abs(dot(crossing.along,forward))>.65f;
         if(atLine&&!crossingOccupied[i]&&trip.speed>2.f&&crossing.red(trip.elapsed))cite(Violation::RedLight);
         crossingOccupied[i]=atLine;
     }
     peopleTimer-=dt;
-    if(peopleTimer<=0) {
-        peopleTimer=1.5f;
-        for(std::size_t i=0;i<crosswalks.size()&&pedestrians.size()<28;++i) {
-            const auto& crossing=crosswalks[i];
-            if(length(crossing.center-trip.position)>105||std::any_of(pedestrians.begin(),pedestrians.end(),
-                [i](const StreetPerson& person){return !person.sidewalk&&person.crossing==i;}))continue;
-            const auto across=rightOf(crossing.along)*(crossing.halfWidth+1.6f)*(random()<.5f?-1.f:1.f);
-            const auto curb=crossing.center+across;
-            const auto from=curb+crossing.along*(2.f+random()*6.f);
-            const auto to=crossing.center-across;
-            pedestrians.push_back({from,curb,to,{},angle(curb-from),0,0,unsigned(random()*1000),i,true,false});
-        }
-        if(pedestrians.size()<28)for(const auto& stop:route_.stops) {
-            if(length(stop.road-trip.position)>90.f)continue;
-            const auto axis=heading(route_.heading(stop.at));
-            const auto curb=stop.shelter(axis);
-            const auto from=curb+axis*(random()<.5f?-1.f:1.f)*(8.f+random()*10.f);
-            const auto to=curb+(random()<.65f?Point{}:axis*9.f);
-            pedestrians.push_back({from,from,to,{},angle(to-from),0,0,unsigned(random()*1000),0,false,true});
-            break;
-        }
-        if(pedestrians.size()<24) {
-            std::array<StreetPerson,12> candidates{};
-            std::size_t count=0;
-            const auto p=trip.position;
-            const Bounds region{p.x-110,p.z-110,p.x+110,p.z+110};
-            const auto initial=std::size_t(random()*crossingRoads.size());
-            for(std::size_t offset=0;offset<crossingRoads.size()&&count<candidates.size();++offset) {
-                const auto* path=crossingRoads[(initial+offset)%crossingRoads.size()];
-                if(!path->bounds.touches(region))continue;
-                for(std::size_t j=1;j<path->points.size()&&count<candidates.size();++j) {
-                    const Point a=path->points[j-1],b=path->points[j], edge=b-a;
-                    const auto distance=length(edge), gap=length(segmentPoint(p,a,b)-p);
-                    if(distance<16.f||gap>95.f)continue;
-                    const auto direction=edge*(1.f/distance);
-                    constexpr float walkOffset[]{0.f,3.55f,4.52f,5.52f,7.47f,9.02f};
-                    const auto side=rightOf(direction)*walkOffset[path->kind]*(random()<.5f?-1.f:1.f);
-                    const float walk=std::min(distance-5.f,34.f);
-                    const float start=2.5f+random()*(distance-walk-5.f);
-                    auto from=a+side+direction*start, to=from+direction*walk;
-                    if(random()<.5f)std::swap(from,to);
-                    if(length(from-p)<11.f||length(from-p)>110.f||std::any_of(pedestrians.begin(),pedestrians.end(),
-                        [&](const StreetPerson& person){return length(person.position-from)<5.f;}))continue;
-                    candidates[count++]={from,from,to,{},angle(to-from),0,0,unsigned(random()*1000),0,false,true};
-                }
-            }
-            if(count)pedestrians.push_back(candidates[std::size_t(random()*count)]);
-        }
-    }
+    if(peopleTimer<=0){spawnPedestrians(trip);peopleTimer=1.5f;}
     for(auto& person:pedestrians) {
         if(person.down>0) {
             person.position=person.position+person.velocity*dt;
@@ -473,11 +550,14 @@ void Traffic::updatePeople(const Trip& trip,float dt) {
             person.down+=dt;
             continue;
         }
-        Point target=person.waiting?person.from:person.to;
-        Point difference=target-person.position;
+        if(person.phase==WalkPhase::Approach&&length(person.position-person.curb)<.12f&&
+           crosswalks[person.crossing].walk(trip.elapsed))person.phase=WalkPhase::Cross;
+        if(person.phase==WalkPhase::Cross&&length(person.position-person.finish)<.08f)person.phase=WalkPhase::Leave;
+        const Point target=person.phase==WalkPhase::Approach?person.curb:
+            person.phase==WalkPhase::Leave?person.exit:person.finish;
+        const Point difference=target-person.position;
         const float distance=length(difference);
-        if(distance<.22f&&person.waiting&&crosswalks[person.crossing].walk(trip.elapsed))person.waiting=false;
-        if(distance>.14f) {
+        if(distance>.06f) {
             person.yaw=angle(difference);
             person.position=person.position+unit(difference)*std::min(distance,1.56f*dt);
             person.step+=dt*8.f;
@@ -487,12 +567,14 @@ void Traffic::updatePeople(const Trip& trip,float dt) {
         if(overlap(shape(trip),body).overlap<=0&&
            (!trip.bus.articulated()||overlap(trailerShape(trip),body).overlap<=0))continue;
         person.down=dt;
-        person.velocity=heading(trip.yaw)*std::clamp(trip.signedSpeed()*.34f,-7.f,7.f);
+        person.velocity=forward*std::clamp(trip.signedSpeed()*.34f,-7.f,7.f);
         cite(Violation::Pedestrian);
     }
-    std::erase_if(pedestrians,[&](const StreetPerson& person){
-        return person.down>10.f||length(person.position-trip.position)>150.f||
-            (!person.waiting&&person.down==0&&length(person.to-person.position)<.22f);
+    std::erase_if(pedestrians,[&](const StreetPerson& person) {
+        if(person.down>10.f||length(person.position-trip.position)>150.f)return true;
+        if(person.down>0)return false;
+        return (person.phase==WalkPhase::AlongPath&&length(person.finish-person.position)<.065f)||
+               (person.phase==WalkPhase::Leave&&length(person.exit-person.position)<.065f);
     });
 }
 bool Traffic::resolve(Trip& trip,Body other,Vehicle* car) {
@@ -653,7 +735,8 @@ void Traffic::update(Trip& trip,float dt,const World* world) {
     if(!trip.elevated&&!trip.falling&&(trip.speed>.04f||length(trip.slideVelocity)>.05f))obstacles(trip);
     std::erase_if(vehicles,[&](const Vehicle& car){
         if(car.patrol()&&!car.detached)return false;
-        if(car.detached)return length(car.position-trip.position)>340.f||car.detachedTime>85.f;
+        if(car.detached)return length(car.position-trip.position)>340.f||
+            car.detachedTime>=(car.patrol()?patrolWreckLifetime:85.f);
         if(car.road)return car.progress<-.6f||car.progress>car.roadLength+.6f;
         return std::abs(car.progress-trip.progress)>510.f;
     });

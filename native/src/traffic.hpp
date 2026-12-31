@@ -43,12 +43,13 @@ struct Crossing {
     bool red(float time) const;
     bool walk(float time) const;
 };
+enum class WalkPhase { AlongPath, Approach, Cross, Leave };
 struct StreetPerson {
-    Point position{},from{},to{},velocity{};
+    Point position{},curb{},finish{},exit{},velocity{};
     float yaw{},step{},down{};
     unsigned style{};
     std::size_t crossing{};
-    bool waiting{},sidewalk{};
+    WalkPhase phase{};
 };
 enum class Violation { None, Collision, Pedestrian, RedLight };
 struct TrafficNoise {
@@ -62,13 +63,18 @@ class World;
 class Traffic {
 public:
     enum class Police { None, EnRoute, Following };
+    static constexpr unsigned patrolLimit=7;
+    static constexpr float patrolWreckLifetime=18.f;
     Traffic(const Map& map,const Route& route);
     void update(Trip& trip,float dt,const World* world=nullptr);
     std::span<const Vehicle> all() const { return vehicles; }
     Police police() const {return policeState;}
+    unsigned activePatrols() const;
     float eta() const {return responseTime;}
     std::span<const Crossing> crossings() const { return crosswalks; }
     std::span<const StreetPerson> people() const { return pedestrians; }
+    bool onCarriageway(Point point) const;
+    Point stopFootway(const Trip& trip,Point desired) const;
     std::size_t audible(Point ear,std::span<TrafficNoise> output,float listenerHeading=0.f) const;
     unsigned violations() const { return citationCount; }
     Violation latestViolation() const { return citation; }
@@ -78,6 +84,9 @@ private:
     const Route& route_;
     std::vector<Vehicle> vehicles;
     std::unordered_map<std::uint64_t,std::vector<const Feature*>> staticCells;
+    struct WalkSpan { Point a,b; float halfWidth{}; };
+    struct StreetCell { std::vector<WalkSpan> roads, paths; };
+    std::unordered_map<std::uint64_t,StreetCell> pedestrianCells;
     std::vector<const Feature*> crossingRoads;
     std::vector<const Feature*> nearbyBuildings;
     std::deque<Point> history, pursuit;
@@ -89,6 +98,8 @@ private:
     Violation citation=Violation::None;
     void cite(Violation reason);
     void updatePeople(const Trip& trip,float dt);
+    void spawnPedestrians(const Trip& trip);
+    bool clearFootpath(Point a,Point b) const;
     std::uint32_t pattern{};
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};

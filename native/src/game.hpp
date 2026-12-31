@@ -29,6 +29,7 @@ struct Feature {
     std::vector<Point> points;
     Bounds bounds{};
 };
+inline constexpr std::array<float,7> roadWidths{1.4f,5.4f,7.3f,9.3f,13.2f,16.3f,4.f};
 
 struct Stop {
     std::string name;
@@ -54,8 +55,9 @@ struct Label { std::string name; Point point; };
 struct StreetSign {
     std::string name;
     Point point;
-    float yaw{},height{};
+    float yaw{},height{},width{3.f};
     bool mounted{};
+    std::uint8_t theme{};
 };
 struct Terrain {
     int x{},z{},step{},width{},height{};
@@ -65,6 +67,7 @@ struct Terrain {
 struct Map {
     Terrain terrain;
     std::vector<Feature> land, water, roads, localLand, localWater, localRoads, buildings, props;
+    std::vector<Feature> walkways, grounds, extraRoads;
     std::vector<Label> labels;
     std::vector<StreetSign> signs;
     std::vector<Route> routes;
@@ -88,7 +91,7 @@ float frontDoorWidth(float cabLength);
 struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; };
 
 struct RiderWalk {
-    Point inside, door, shelter, street;
+    Point inside, door, shelter, street, platform;
     float start{}, duration{};
     int style{};
     bool leaving{}, counted{};
@@ -122,7 +125,7 @@ public:
     bool atStop() const;
     int queued() const;
     int alightCount() const;
-    std::string toggleDoors();
+    std::string toggleDoors(std::span<const Point> waiting={},std::span<const Point> exits={});
     Point frontDoor() const;
     Point waitingRider(int i) const;
     float approachRemaining(int i) const;

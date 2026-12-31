@@ -37,12 +37,23 @@ int main(int argc,char** argv) {
         assert(tipped&&side.position.x>5.f&&side.speed<.05f);
         std::cout<<"Timed queue horn, impact horn, shallow scrape and rollover passed\n";
     }
+    std::size_t pedestrianFrames=0;
     for(const auto& line:map.routes) {
         Trip waiting(line,buses[0]);
         Traffic passing(map,line);
-        for(int i=0;i<1400;i++){waiting.update(.025f,{});passing.update(waiting,.025f);}
+        for(int i=0;i<1400;i++) {
+            waiting.update(.025f,{});
+            passing.update(waiting,.025f);
+            for(const auto& person:passing.people()) {
+                if(person.down>0||person.phase==WalkPhase::Cross)continue;
+                assert(!passing.onCarriageway(person.position));
+                ++pedestrianFrames;
+            }
+        }
         assert(passing.latestCrash().id==0&&waiting.atStop());
     }
+    assert(pedestrianFrames>500);
+    std::cout<<"Ambient pedestrians stayed outside traffic lanes between crossings\n";
     Trip trip(route,buses[0]);
     Traffic traffic(map,route);
     assert(traffic.all().size()>=12);

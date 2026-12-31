@@ -66,7 +66,8 @@ public:
 Map::Map(std::span<const unsigned char> bytes) {
     Reader in(bytes);
     char signature[8];in.bytes(signature,8);
-    const bool hasSigns=std::memcmp(signature,"NKZMAP04",8)==0;
+    const bool hasSurvey=std::memcmp(signature,"NKZMAP05",8)==0;
+    const bool hasSigns=hasSurvey||std::memcmp(signature,"NKZMAP04",8)==0;
     if(!hasSigns&&std::memcmp(signature,"NKZMAP03",8)!=0)throw std::runtime_error("Unsupported map data.");
     terrain.x=in.get<int>();terrain.z=in.get<int>();terrain.step=in.get<int>();
     terrain.width=in.get<int>();terrain.height=in.get<int>();
@@ -95,8 +96,14 @@ Map::Map(std::span<const unsigned char> bytes) {
     if(routes.empty())throw std::runtime_error("No routes in the map.");
     if(hasSigns) {
         signs.resize(in.count(12000));
-        for(auto& sign:signs)sign={in.text(),in.point(),in.get<float>(),in.get<float>(),in.get<std::uint8_t>()!=0};
+        for(auto& sign:signs) {
+            sign.name=in.text();sign.point=in.point();sign.yaw=in.get<float>();sign.height=in.get<float>();
+            if(hasSurvey)sign.width=in.get<float>();
+            sign.mounted=in.get<std::uint8_t>()!=0;
+            if(hasSurvey)sign.theme=in.get<std::uint8_t>();
+        }
     }
+    if(hasSurvey){walkways=in.layer();grounds=in.layer();extraRoads=in.layer();}
 }
 
 float Terrain::at(Point p) const {
@@ -118,7 +125,7 @@ Point Route::point(float at) const {
 }
 Point Stop::shelter(Point forward) const {
     const auto right=rightOf(forward);
-    return road+right*std::clamp(std::abs(dot(platform-road,right)),5.9f,12.5f);
+    return road+right*std::clamp(std::abs(dot(platform-road,right)),5.9f,23.f);
 }
 
 float Route::heading(float at,float smoothing) const {
@@ -178,7 +185,7 @@ int Trip::queued() const {
 int Trip::alightCount() const {
     return index==int(route.stops.size())-1?passengers:std::min(passengers,index?1+(index*5)%7:0);
 }
-std::string Trip::toggleDoors() {
+std::string Trip::toggleDoors(std::span<const Point> waiting,std::span<const Point> exits) {
     if(doors) {
         if(exchanging)return "Дождитесь окончания посадки и высадки.";
         doors=false;
@@ -197,15 +204,15 @@ std::string Trip::toggleDoors() {
         const auto inside=door-side*.97f-forward*.24f;
         const auto platform=stop().shelter(headingVector(route.heading(stop().at)));
         for(int i=0;i<totalOff;++i) {
-            const auto street=platform+forward*(9.f+i*1.6f)+side*1.25f;
-            riders.push_back({inside,door,platform,street,elapsed+.55f+i*.65f,0,index*11+i+4,true});
+            const auto street=exits.empty()?platform+forward*(8.f+(i%6)*1.6f)+side*1.25f:exits[i%exits.size()];
+            riders.push_back({inside,door,platform,street,platform,elapsed+.55f+i*.65f,0,index*11+i+4,true});
         }
         const float boardingStart=.75f+totalOff*.65f+(totalOff?1.65f:0.f);
         float lead=0;
         for(int i=0;i<totalOn;++i) {
-            const auto waiting=waitingRider(i);
-            lead=std::max(lead,length(waiting-door)/1.85f+.65f);
-            riders.push_back({inside,door,waiting,{},elapsed+boardingStart+i*.72f,lead,index*11+i,false});
+            const auto queuePoint=i<int(waiting.size())?waiting[i]:waitingRider(i);
+            lead=std::max(lead,(length(queuePoint-platform)+length(platform-door))/1.85f+.65f);
+            riders.push_back({inside,door,queuePoint,{},platform,elapsed+boardingStart+i*.72f,lead,index*11+i,false});
         }
     }
     return {};
@@ -298,7 +305,7 @@ void Trip::update(float dt,Inputs input) {
         directionHold=0;
     }
     const bool throttle=!input.brake&&(reverse?wantsReverse:input.gas) && !opposite;
-    const float motor=throttle&&!falling?bus.engine*(1-.18f*damage)*(reverse?.73f:1.f):0.f;
+    const float motor=throttle&&!falling?bus.engine*(1-.18f*damage)*(reverse?.73f:1.26f):0.f;
     if(!falling)speed=std::clamp(speed+(motor-(braking?5.4f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
     if(throttle&&speed>.04f)parked=false;
     if(speed<.015f&&length(slideVelocity)<.018f&&std::abs(lateralSpeed)<.018f){updateNavigation();return;}

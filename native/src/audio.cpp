@@ -50,6 +50,7 @@ void GameAudio::reset() {
     paused=false;
     waiting.clear();
     impact=impactStrength=air=rainTap=0;
+    rollingLow=skidTone=skidSlow=skidLevel=skidPhase=0;
     lastCrash=0;
 }
 void GameAudio::toggleMute() {
@@ -100,6 +101,8 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool
         impactStrength=std::min(1.0f,.26f+hit.force*.075f);
     }
     const float speed=std::abs(trip->signedSpeed());
+    const float rolling=trip->falling?0.f:std::clamp(speed/17.f,0.f,1.f);
+    const float skidTarget=trip->falling?0.f:std::clamp((std::abs(trip->lateralSpeed)-.7f)/4.3f,0.f,1.f);
     std::array<TrafficNoise,32> sources{};
     auto count=traffic?traffic->audible(trip->position,sources,listenerHeading):0u;
     if(trip->horn&&count<sources.size())sources[count++]={.95f,0.f,304.f,0.f,0};
@@ -117,7 +120,14 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool
         noise=std::lerp(noise,random,.14f);
         tire=std::lerp(tire,random, .19f);
         filtered=std::lerp(filtered,random,.027f);
-        const float drive=(std::sin(crank)*.56f+std::sin(crank*2)*.24f+std::sin(hum)*.21f+filtered*.43f)*(630.f+speed*66.f)+tire*speed*37.f;
+        const float drive=(std::sin(crank)*.56f+std::sin(crank*2)*.24f+std::sin(hum)*.21f+filtered*.43f)*(630.f+speed*66.f);
+        rollingLow=std::lerp(rollingLow,random,.065f);
+        const float roadSound=rolling*(rollingLow*1050.f+(tire-rollingLow)*(470.f+rain*280.f));
+        skidLevel=std::lerp(skidLevel,skidTarget,skidTarget>skidLevel?.0008f:.00045f);
+        skidTone=std::lerp(skidTone,random,.32f);
+        skidSlow=std::lerp(skidSlow,skidTone,.16f);
+        skidPhase=std::fmod(skidPhase+wrapping*(610.f+390.f*skidLevel+skidTone*90.f)*sample,wrapping);
+        const float skidSound=skidLevel*((skidTone-skidSlow)*1550.f+std::sin(skidPhase)*320.f);
         const float impactAmplitude=impactStrength*impact*impact;
         const float crush=impactAmplitude*(filtered*23000.f+random*7700.f+std::sin(hum*1.31f)*4900.f);
         const float doors=air*((random-old)*1000.f+filtered*2400.f);
@@ -144,7 +154,7 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool
         }
         impact=std::max(0.f,impact-sample);
         air=std::max(0.f,air-sample);
-        const float inside=drive+crush+doors+weather;
+        const float inside=drive+roadSound+skidSound+crush+doors+weather;
         waveform[frame]=short(std::clamp((inside+left)*speaking,-32000.f,32000.f));
         waveform[frame+1]=short(std::clamp((inside+right)*speaking,-32000.f,32000.f));
     }

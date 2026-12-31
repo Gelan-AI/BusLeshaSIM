@@ -578,7 +578,7 @@ float distanceToRoad(Point p,const Feature& road) {
     }
     return best;
 }
-constexpr float roadW[]={1.4f,5.4f,7.3f,9.3f,13.2f,16.3f,4.0f};
+constexpr auto& roadW=roadWidths;
 std::int64_t tileKey(int x,int z) {
     return static_cast<std::int64_t>((std::uint64_t(std::uint32_t(x))<<32)|std::uint32_t(z));
 }
@@ -676,6 +676,77 @@ struct Facade {
         }
     }
 };
+
+void cupola(Batch& batch,Point point,float base,float radius,float height,bool onion) {
+    constexpr Color gold{218,166,63,255},light{244,204,108,255};
+    constexpr std::array<float,7> y{0,.17f,.35f,.57f,.76f,.89f,1.f};
+    constexpr std::array<float,7> bell{.91f,1.f,.94f,.74f,.51f,.35f,.26f};
+    constexpr std::array<float,7> bulb{.72f,.93f,1.f,.88f,.60f,.30f,.10f};
+    const auto& profile=onion?bulb:bell;
+    for(int segment=0;segment<24;++segment) {
+        const auto vertex=[&](int side,int row) {
+            const float theta=2*pi*side/24.f;
+            return v3(point+Point{std::cos(theta),std::sin(theta)}*(radius*profile[row]),base+y[row]*height);
+        };
+        for(std::size_t row=1;row<y.size();++row)
+            batch[PaintIvory].quad(vertex(segment,row-1),vertex(segment+1,row-1),
+                                   vertex(segment+1,row),vertex(segment,row),segment%3==0?light:gold);
+    }
+    const float top=base+height;
+    ellipsoid(batch[PaintIvory],v3(point,top+.38f),{.40f,.48f,.40f},gold);
+    box(batch[PaintIvory],v3(point,top+1.48f),{.15f,2.0f,.15f},light);
+    box(batch[PaintIvory],v3(point,top+1.73f),{1.15f,.14f,.15f},light);
+}
+
+void churchUpper(Batch& batch,Point origin,float base,float width,float depth,Point along,bool redChurch) {
+    const auto side=rightOf(along);
+    const Color wall=redChurch?Color{228,227,217,255}:Color{231,197,135,255};
+    const Color trim=redChurch?Color{141,44,37,255}:Color{246,234,203,255};
+    const Color roof=redChurch?Color{63,106,155,255}:Color{103,111,113,255};
+    const Point hall=origin+along*(width*.13f), bell=origin-along*(width*.31f);
+    const auto drum=[&](Point center,float bottom,float diameter,float h) {
+        const Facade frame{batch,center,along,side,bottom};
+        frame.slab(0,h*.50f,0,diameter,h,diameter,wall);
+        frame.slab(0,h-.19f,0,diameter*1.10f,.38f,diameter*1.10f,trim);
+        frame.slab(0,.27f,0,diameter*1.055f,.45f,diameter*1.055f,roof);
+        for(Point outward:{along,along*-1.f,side,side*-1.f}) {
+            const Facade front{batch,center,rightOf(outward),outward,bottom};
+            for(float position:{-.26f,0.f,.26f}) {
+                front.slab(position*diameter,h*.49f,diameter*.503f,diameter*.14f,h*.58f,.096f,trim);
+                front.slab(position*diameter,h*.46f,diameter*.514f,diameter*.095f,h*.46f,.11f,{55,70,80,255},Glass);
+            }
+        }
+    };
+    const float main=std::min(depth*.58f,width*.34f);
+    const float tier=redChurch?10.4f:8.8f;
+    drum(hall,base,main,tier);
+    cupola(batch,hall,base+tier,main*.51f,redChurch?8.6f:5.7f,redChurch);
+    const float tower=std::min(depth*.28f,width*.155f);
+    drum(bell,base-8.3f,tower*1.14f,8.35f);
+    drum(bell,base,tower*1.24f,8.0f);
+    drum(bell,base+8.f,tower,7.1f);
+    drum(bell,base+15.1f,tower*.75f,3.8f);
+    cupola(batch,bell,base+18.9f,tower*.45f,4.7f,redChurch);
+    for(float a:{-.43f,.43f})for(float b:{-.42f,.42f}) {
+        const auto point=hall+along*(a*main)+side*(b*main);
+        drum(point,base+tier*.64f,main*.20f,3.8f);
+        cupola(batch,point,base+tier*.64f+3.8f,main*.12f,2.7f,redChurch);
+    }
+}
+
+void fortressGate(Batch& batch,Point point,float floor) {
+    const auto facing=unit(Point{-.83f,.56f}), axis=rightOf(facing);
+    const Facade f{batch,point,axis,facing,floor};
+    const Color plaster{232,224,202,255},stone{136,112,88,255},roof{123,55,43,255};
+    for(float side:{-1.f,1.f})f.slab(side*3.1f,2.32f,0,3.00f,4.64f,6.8f,plaster);
+    f.slab(0,4.10f,0,3.24f,1.15f,6.8f,plaster);
+    f.gable(5.1f,4.65f,2.6f,3.40f,plaster,roof);
+    f.slab(0,7.74f,0,4.3f,3.0f,4.3f,stone,Brick);
+    f.slab(0,9.20f,0,4.64f,.24f,4.64f,plaster);
+    f.slab(0,9.79f,0,2.6f,1.24f,2.6f,stone,Brick);
+    ellipsoid(batch[RoofDark],v3(point,floor+10.9f),{1.75f,.91f,1.75f},roof,14,7);
+    f.slab(0,12.1f,0,.13f,1.60f,.13f,stone);
+}
 
 void railwayStation(Batch& batch,Point center,float base) {
     constexpr Color ochre{219,160,91,255},cream{245,230,197,255},red{134,50,45,255};
@@ -815,6 +886,7 @@ void theatreFountain(Batch& batch,Point center,float base,float radius) {
 
 struct ChunkIndex {
     std::vector<const Feature*> land,water,roads,buildings,props,baseLand,baseWater,baseRoads;
+    std::vector<const Feature*> walkways,grounds,extraRoads;
     std::vector<const StreetSign*> signs;
 };
 struct ChunkMesh {
@@ -967,6 +1039,13 @@ struct World::Data {
         insert(map.localRoads,&ChunkIndex::roads);
         insert(map.buildings,&ChunkIndex::buildings,true);
         insert(map.props,&ChunkIndex::props);
+        insert(map.walkways,&ChunkIndex::walkways);
+        insert(map.grounds,&ChunkIndex::grounds);
+        insert(map.extraRoads,&ChunkIndex::extraRoads);
+        for(auto& [key,cell]:index)if(!cell.extraRoads.empty()) {
+            if(cell.roads.empty())cell.roads=cell.baseRoads;
+            cell.roads.insert(cell.roads.end(),cell.extraRoads.begin(),cell.extraRoads.end());
+        }
         for(const auto& sign:map.signs)index[tileKey(tile(sign.point.x),tile(sign.point.z))].signs.push_back(&sign);
         camera.fovy=58;camera.up={0,1,0};camera.projection=CAMERA_PERSPECTIVE;
     }
@@ -1040,6 +1119,14 @@ struct World::Data {
             const auto& water=cell->water.empty()?cell->baseWater:cell->water;
             const auto& roads=cell->roads.empty()?cell->baseRoads:cell->roads;
             for(const auto* shape:land)mask.polygon(shape->points,shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Grass);
+            for(const auto* shape:cell->grounds)
+                mask.polygon(shape->points,shape->kind==1?Ground::Park:shape->kind==2?Ground::Industrial:Ground::Sidewalk);
+            for(const auto* path:cell->walkways) {
+                if(path->kind==2)continue;
+                for(std::size_t i=1;i<path->points.size();++i)
+                    mask.road(path->points[i-1],path->points[i],path->height*.5f,
+                              path->kind==1?Ground::Rail:Ground::Sidewalk);
+            }
             mask.polygon(stationSquare,Ground::Sidewalk);
             mask.polygon(theatreSquare,Ground::Sidewalk);
             for(const auto* shape:water)mask.polygon(shape->points,Ground::Water);
@@ -1078,7 +1165,7 @@ struct World::Data {
             for(auto* crossing:cell->props) {
                 if(crossing->kind!=2&&crossing->kind!=3)continue;
                 const auto point=crossing->points.front();
-                float nearest=3.f,halfWidth=0;
+                float nearest=5.f,halfWidth=0;
                 Point axis{},center{};
                 for(auto* road:roads) {
                     if(road->kind<1||road->kind>5||road->detail)continue;
@@ -1133,8 +1220,14 @@ struct World::Data {
         box(batch[Plain],{p.x,y+h-.12f,p.z+side*.54f},{.08f,.1f,1.21f},{127,134,128,255});
         box(batch[Plain],{p.x,y+h-.23f,p.z+side*1.08f},{.25f,.095f,.46f},{204,205,186,255});
     }
-    void streetFurniture(Batch& batch,Point p,int kind) const {
+    void streetFurniture(Batch& batch,const Feature& item) const {
+        const auto p=item.points.front();
+        const auto kind=item.kind;
         const float floor=height(p);
+        const auto piece=[&](float x,float y,float z,float w,float h,float d,Color paint,Surface material=Plain) {
+            box(batch[material],{p.x+x,floor+y,p.z+z},{w,h,d},paint);
+        };
+        constexpr Color steel{74,87,89,255},stone{152,141,121,255},orange{209,97,51,255};
         if(kind==4) {
             box(batch[Brick],v3(p,floor+.46f),{1.72f,.08f,.48f},{153,100,68,255});
             box(batch[Brick],{p.x,floor+.73f,p.z+.22f},{1.72f,.31f,.07f},{153,100,68,255});
@@ -1142,8 +1235,78 @@ struct World::Data {
         } else if(kind==5) {
             box(batch[Plain],v3(p,floor+.38f),{.46f,.76f,.45f},{63,86,80,255});
             box(batch[Plain],v3(p,floor+.78f),{.50f,.055f,.48f},{53,56,57,255});
-        } else {
+        } else if(kind==6||kind==7) {
             for(float x:{-.62f,0.f,.62f})box(batch[Plain],{p.x+x,floor+.34f,p.z},{.08f,.68f,.44f},{120,131,136,255});
+        } else if(kind==8||kind==9||kind==19) {
+            const Color tint=kind==9?Color{179,50,37,255}:steel;
+            piece(0,.35f,0,.22f,.70f,.22f,tint);
+            piece(0,.69f,0,.29f,.10f,.29f,kind==8?Color{224,217,187,255}:tint);
+            if(kind!=8)piece(.13f,.62f,0,.26f,.13f,.10f,tint);
+        } else if(kind==10) {
+            piece(0,.11f,0,1.8f,.22f,1.58f,stone,Concrete);
+            piece(0,.69f,0,1.15f,1.0f,.84f,stone,Concrete);
+            piece(0,1.44f,0,.83f,.48f,.65f,{119,112,102,255},Concrete);
+            piece(0,1.36f,.333f,.57f,.32f,.048f,{57,55,49,255});
+        } else if(kind==12) {
+            ellipsoid(batch[Concrete],v3(p,floor+.20f),{1.7f,.28f,1.7f},stone);
+            ellipsoid(batch[Water],v3(p,floor+.40f),{1.48f,.09f,1.48f},{95,147,164,255});
+            piece(0,.55f,0,.19f,.90f,.19f,{186,209,211,255},Water);
+        } else if(kind==14) {
+            const float h=std::clamp(item.height,9.f,90.f);
+            if(item.detail) {
+                piece(0,h*.5f,0,1.8f,h,1.8f,{152,121,99,255},Brick);
+                piece(0,h-.3f,0,2.1f,.72f,2.1f,stone);
+            } else {
+                for(float x:{-.38f,.38f})for(float z:{-.38f,.38f})
+                    piece(x,h*.5f,z,.14f,h,.14f,steel);
+                for(float y=3.f;y<h;y+=3.f)piece(0,y,0,1.1f,.13f,1.1f,steel);
+                piece(0,h*.82f,0,2.6f,.13f,.15f,steel);
+            }
+        } else if(kind==17||kind==20) {
+            piece(0,.63f,0,kind==17?1.32f:.84f,1.26f,.69f,kind==17?Color{65,106,82,255}:steel);
+            piece(0,1.10f,.35f,.48f,.13f,.025f,{36,47,51,255});
+        } else if(kind==21) {
+            for(float x:{-1.10f,1.10f})for(float z:{-.46f,.46f})piece(x,1.04f,z,.08f,2.08f,.083f,orange);
+            piece(0,2.08f,0,2.55f,.08f,.08f,orange);
+            for(float x:{-.25f,.25f})piece(x,1.24f,0,.020f,1.53f,.020f,steel);
+            piece(0,.46f,0,.57f,.09f,.29f,steel);
+        } else if(kind==22) {
+            const Facade playground{batch,p,{1,0},{0,1},floor};
+            for(float z:{-.33f,.33f})piece(0,.72f,z,.10f,1.44f,.10f,orange);
+            for(int step=0;step<9;++step)
+                playground.slab(step*.20f,1.43f-step*.14f,0,.28f,.13f,.55f,{92,145,174,255});
+        } else if(kind>=23&&kind<=25) {
+            piece(0,.66f,0,1.32f,.16f,1.23f,orange);
+            for(float x:{-.64f,.64f})for(float z:{-.57f,.57f})piece(x,.69f,z,.08f,1.38f,.08f,steel);
+            piece(0,1.36f,0,1.32f,.10f,1.21f,{163,184,99,255});
+        } else if(kind==26) {
+            fortressGate(batch,p,floor);
+        }
+    }
+    void barrier(Batch& batch,const Feature& item,Bounds extent) const {
+        const float h=std::clamp(item.height,.45f,5.f);
+        for(std::size_t i=1;i<item.points.size();++i) {
+            const auto start=item.points[i-1],end=item.points[i];
+            const auto size=length(end-start);
+            if(size<.14f)continue;
+            const auto axis=unit(end-start);
+            const float step=item.detail==0?2.45f:6.f;
+            for(float t=0;t<size;t+=step) {
+                const float endAt=std::min(t+step,size);
+                const auto center=start+axis*((t+endAt)*.5f);
+                if(!extent.contains(center))continue;
+                const float width=endAt-t;
+                const Facade wall{batch,center,axis,rightOf(axis),height(center)-.09f};
+                if(item.detail==0) {
+                    constexpr Color iron{75,82,80,255};
+                    wall.slab(0,.16f,0,width,.32f,.22f,{145,139,123,255},Concrete);
+                    wall.slab(0,h-.13f,0,width,.058f,.044f,iron);
+                    wall.slab(0,h*.45f,0,width,.039f,.041f,iron);
+                    for(float x=-width*.49f;x<width*.48f;x+=.31f)wall.slab(x,h*.57f,0,.031f,h*.89f,.035f,iron);
+                    wall.slab(-width*.49f,h*.50f,0,.09f,h,.09f,iron);
+                } else wall.slab(0,h*.49f,0,width+.035f,h,item.detail==2?.59f:.38f,
+                                 item.detail==2?Color{98,136,74,255}:Color{156,144,122,255},item.detail==2?Plain:Brickwall);
+            }
         }
     }
     void roadMesh(Batch& batch,const Feature& f,Bounds extent) const {
@@ -1206,9 +1369,27 @@ struct World::Data {
         if(label==6)return dramaTheatre(batch,center,base);
         if(label==7)return theatreFountain(batch,center,base,(f.bounds.right-f.bounds.left)*.5f);
         h=std::min(h,110.0f);
-        const auto wall=label==1?Plaster:label==2?Brickwall:label==3?Office:label==4?Brick:Panel;
-        const auto roof=label==4?Roof:RoofDark;
+        const auto wall=label==8||label==9?Plain:label==12?Gravel:label==1||label==11?Plaster:
+            label==2?Brickwall:label==3?Office:label==4||label==10?Brick:Panel;
+        const auto roof=label==4||label==10||label==11?Roof:RoofDark;
         Color tint=shift({227,223,210,255},.88f+random(hash+7)*.14f);
+        if(label==8)tint={238,211,162,255};
+        if(label==9||label==11)tint={237,228,207,255};
+        if(label==10)tint={119,84,59,255};
+        if(label==12)tint={150,139,112,255};
+        Point along{1.f,0.f};
+        float longest=0.f;
+        for(std::size_t i=1;i<f.points.size();++i) {
+            const auto edge=f.points[i]-f.points[i-1];
+            if(length(edge)>longest){longest=length(edge);along=unit(edge);}
+        }
+        if(along.x<0.f)along=along*(-1.f);
+        const auto side=rightOf(along);
+        float width=0,depth=0;
+        for(const auto point:f.points) {
+            width=std::max(width,std::abs(dot(point-center,along))*2.f);
+            depth=std::max(depth,std::abs(dot(point-center,side))*2.f);
+        }
         const auto triangle=triangulate(f.points);
         for(const auto& t:triangle) {
             auto p=[&](Point q){return v3(q,base+h);};
@@ -1226,7 +1407,37 @@ struct World::Data {
             float u=std::max(.5f,std::round(len/3.4f)*.5f);
             float v=std::max(.5f,std::round(h/3.1f)*.5f);
             batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
-            if(len>8&&h>4&&label!=4) {
+            if(label>=8&&label<=11&&len>2.9f) {
+                const auto axis=unit(b-a);
+                const Facade face{batch,(a+b)*.5f,axis,rightOf(axis),base};
+                const Color trim=label==9?Color{150,63,48,255}:
+                    label==10?Color{143,100,66,255}:Color{245,232,199,255};
+                face.slab(0,h-.19f,.065f,len+.08f,.30f,.23f,trim);
+                face.slab(0,.37f,.076f,len,.85f,.25f,{141,131,116,255},Concrete);
+                if(label==8||label==9) {
+                    face.slab(0,5.08f,.085f,len,.28f,.18f,trim);
+                    for(float end:{-1.f,1.f})face.slab(end*(len*.5f-.20f),h*.51f,.11f,.27f,h-.35f,.2f,trim);
+                }
+                if(label==10)for(float y=.90f;y<h-.25f;y+=.22f)
+                    face.slab(0,y,.034f,len,.065f,.081f,shift(tint,.78f));
+                const float spacing=label==10?2.45f:4.2f;
+                const int bays=std::max(1,int(len/spacing));
+                for(int bay=0;bay<bays;++bay) {
+                    const float x=((bay+.5f)/bays-.5f)*len;
+                    const float y=label==10?2.28f:3.28f;
+                    const float w=label==10?.89f:1.04f;
+                    face.slab(x,y,.09f,w+.24f,2.1f,.14f,trim);
+                    face.slab(x,y,.17f,w,1.88f,.11f,{69,93,108,255},Glass);
+                    face.slab(x,y,.24f,.08f,1.88f,.05f,trim);
+                    face.slab(x,y-.04f,.24f,w,.075f,.05f,trim);
+                    if(label==8||label==9) {
+                        face.slab(x,7.36f,.10f,w+.18f,2.13f,.13f,trim);
+                        face.slab(x,7.29f,.19f,w,1.76f,.09f,{67,88,102,255},Glass);
+                        face.slab(x,8.50f,.15f,w*.72f,.24f,.13f,trim);
+                    }
+                }
+            }
+            if(len>8&&h>4&&label!=4&&label<8) {
                 const Point axis=unit(b-a);
                 const Facade face{batch,(a+b)*.5f,axis,rightOf(axis),base};
                 constexpr Color curb{148,142,130,255},trim{213,211,196,255};
@@ -1263,7 +1474,16 @@ struct World::Data {
                 batch[Concrete].quad(p0,p1,v3(b+down,base+h+.065f),v3(a+down,base+h+.065f),{199,190,170,255},u,.16f);
             }
         }
-        if(area>310&&area<1800&&random(hash+723)<.67f&&inside(center,f.points)) {
+        if(label==8||label==9)churchUpper(batch,center,base+h,std::max(width,depth),std::min(width,depth),
+                                         width>=depth?along:side,label==9);
+        if(label==10||label==11||((f.detail==1||f.detail==2)&&area<1450)) {
+            const Facade top{batch,center,along,side,base};
+            const float length=width*.5f+.13f, run=depth*.5f+.13f;
+            const float rise=std::clamp(run*(label==10?.27f:.43f),1.05f,4.2f);
+            top.gable(length,h,rise,run,label==10?tint:Color{218,216,198,255},
+                      label==10?Color{67,73,71,255}:Color{116,132,107,255});
+        }
+        if(label<5&&f.detail!=1&&f.detail!=2&&area>310&&area<1800&&random(hash+723)<.67f&&inside(center,f.points)) {
             box(batch[Concrete],v3(center,base+h+.53f),{2.25f,1.06f,3.8f},{166,162,150,255});
             box(batch[Roof],v3(center,base+h+1.075f),{2.49f,.13f,4.14f},{174,174,169,255});
         }
@@ -1305,7 +1525,9 @@ struct World::Data {
                         const Point direction=(next-a)*(1/distance);
                         for(float at=23;at<distance;at+=43) {
                             const Point lamp=a+direction*at+rightOf(direction)*(roadW[road->kind]*.5f+1.15f);
-                            if(b.contains(lamp))streetLamp(batch,lamp,7.6f);
+                            if(b.contains(lamp)&&std::none_of(c.props.begin(),c.props.end(),[&](const Feature* shape) {
+                                return shape->kind==1&&length(shape->points.front()-lamp)<24.f;
+                            }))streetLamp(batch,lamp,7.6f);
                         }
                     }
                 }
@@ -1313,19 +1535,30 @@ struct World::Data {
             for(auto* f:c.buildings)building(batch,*f);
             for(auto* prop:c.props) {
                 const auto p=prop->points.front();
+                if(prop->kind==15){barrier(batch,*prop,b);continue;}
                 if(tile(p.x)!=x||tile(p.z)!=z)continue;
                 if(prop->kind==0)tree(batch,p,std::clamp(prop->height,3.0f,24.0f),seed(p));
                 else if(prop->kind==1)streetLamp(batch,p,prop->height);
-                else if(prop->kind>=4)streetFurniture(batch,p,prop->kind);
+                else if(prop->kind>=4)streetFurniture(batch,*prop);
             }
             int plants=0;
             auto hash=seed(midpoint(b));
             for(int i=0;i<350&&plants<84;i++) {
                 const Point p{b.left+random(hash+i*7)*tileSize,b.top+random(hash+i*7+1)*tileSize};
                 if(Bounds{-1068,821,-964,890}.contains(p)||Bounds{-1207,1928,-1040,2061}.contains(p))continue;
+                if(std::any_of(c.buildings.begin(),c.buildings.end(),[&](const Feature* f){
+                    const auto area=f->bounds;
+                    return f->kind>=8&&f->kind<=12&&Bounds{area.left-14,area.top-14,area.right+14,area.bottom+14}.contains(p);
+                }))continue;
                 bool green=false;
                 for(auto* f:land)if(f->kind==1&&f->bounds.contains(p)&&inside(p,f->points)){green=true;break;}
+                for(auto* f:c.grounds)if(f->kind==1&&f->bounds.contains(p)&&inside(p,f->points)){green=true;break;}
                 if(!green&&i>72)continue;
+                if(std::any_of(c.grounds.begin(),c.grounds.end(),[&](const Feature* f){return f->kind!=1&&f->bounds.contains(p)&&inside(p,f->points);} ))continue;
+                if(std::any_of(c.walkways.begin(),c.walkways.end(),[&](const Feature* f){
+                    return Bounds{f->bounds.left-2.5f,f->bounds.top-2.5f,f->bounds.right+2.5f,f->bounds.bottom+2.5f}.contains(p)
+                        &&distanceToRoad(p,*f)<2.5f;
+                }))continue;
                 if(std::any_of(water.begin(),water.end(),[&](const Feature* f){return f->bounds.contains(p)&&inside(p,f->points);} ))continue;
                 if(std::any_of(c.buildings.begin(),c.buildings.end(),[&](const Feature* f){return f->bounds.contains(p);} ))continue;
                 bool near=false;
@@ -1515,28 +1748,34 @@ struct World::Data {
         stopSigns.emplace(stop.name,stopTexture);
         return stopTexture;
     }
-    Texture2D placeSign(const std::string& name,Font font) {
-        if(auto sign=placeSigns.find(name);sign!=placeSigns.end())return sign->second;
+    Texture2D placeSign(const StreetSign& place,Font font) {
+        const auto key=std::to_string(place.theme)+place.name;
+        if(auto sign=placeSigns.find(key);sign!=placeSigns.end())return sign->second;
         if(placeSigns.size()>=180) {
             for(const auto& [label,texture]:placeSigns)UnloadTexture(texture);
             placeSigns.clear();
         }
-        auto board=GenImageColor(384,80,{234,229,216,255});
-        ImageDrawRectangle(&board,0,0,384,4,{69,82,87,255});
-        ImageDrawRectangle(&board,0,75,384,5,{69,82,87,255});
-        const auto textWidth=MeasureTextEx(font,name.c_str(),38,0).x;
-        const float size=std::min(38.f,38.f*351.f/std::max(textWidth,1.0f));
-        const float width=MeasureTextEx(font,name.c_str(),size,0).x;
-        ImageDrawTextEx(&board,font,name.c_str(),{(384-width)*.5f,(80-size)*.49f},size,0,{39,54,63,255});
+        constexpr std::array<Color,4> panels{{{38,59,70,255},{134,52,48,255},{46,90,109,255},{58,83,68,255}}};
+        constexpr std::array<Color,4> edges{{{136,180,185,255},{241,172,111,255},{161,211,217,255},{196,199,139,255}}};
+        const auto theme=std::min<std::size_t>(place.theme,panels.size()-1);
+        auto board=GenImageColor(480,104,panels[theme]);
+        ImageDrawRectangle(&board,0,0,480,5,edges[theme]);
+        ImageDrawRectangle(&board,0,97,480,7,edges[theme]);
+        const auto* name=place.name.c_str();
+        const auto textWidth=MeasureTextEx(font,name,59,1).x;
+        const float size=std::min(59.f,59.f*448.f/std::max(textWidth,1.0f));
+        const float width=MeasureTextEx(font,name,size,1).x;
+        ImageDrawTextEx(&board,font,name,{(480-width)*.5f,(104-size)*.48f},size,1,{251,244,218,255});
         auto texture=LoadTextureFromImage(board);
         UnloadImage(board);
         GenTextureMipmaps(&texture);
         SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
-        placeSigns.emplace(name,texture);
+        placeSigns.emplace(key,texture);
         return texture;
     }
     void streetSigns(Point player,Font font) {
-        constexpr float range=100.f;
+        constexpr float range=155.f;
+        const Point eye{camera.position.x,camera.position.z};
         auto& texture=surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture;
         const auto original=texture;
         for(int x=tile(player.x-range);x<=tile(player.x+range);++x)
@@ -1546,12 +1785,19 @@ struct World::Data {
                 for(const auto* sign:cell->second.signs) {
                     if(length(sign->point-player)>range)continue;
                     const float floor=height(sign->point);
-                    const float width=std::clamp(float(sign->name.size())*.087f,1.6f,4.2f);
+                    const Point forward{std::sin(sign->yaw),std::cos(sign->yaw)};
+                    const bool front=dot(eye-sign->point,forward)>0.f;
+                    if(sign->mounted&&!front)continue;
+                    const float yaw=sign->yaw+(front?0.f:pi);
                     texture=original;
-                    if(!sign->mounted)block(v3(sign->point,floor+sign->height*.5f),{.10f,sign->height,.10f},{77,82,85,255});
-                    texture=placeSign(sign->name,font);
-                    object(signBoard,Plain,v3(sign->point,floor+sign->height),
-                           {width,.54f,1},WHITE,sign->yaw);
+                    const float signHeight=std::clamp(sign->width*.22f,.62f,1.08f);
+                    if(!sign->mounted) {
+                        block(v3(sign->point,floor+sign->height*.5f),{.13f,sign->height,.13f},{77,82,85,255});
+                        block(v3(sign->point,floor+sign->height),{sign->width,signHeight,.07f},{56,66,69,255},Plain,yaw);
+                    }
+                    texture=placeSign(*sign,font);
+                    object(signBoard,Plain,v3(sign->point+forward*(front?.04f:-.04f),floor+sign->height),
+                           {sign->width,signHeight,1},WHITE,yaw);
                 }
             }
         texture=original;
@@ -1571,7 +1817,7 @@ struct World::Data {
         passengers.draw(style,surface[Plain],transform);
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
     }
-    void canopy(const Trip& trip,const Stop& s,Font font) {
+    void canopy(const Trip& trip,const Stop& s,const Traffic& traffic,Font font) {
         Point forward{std::sin(trip.route.heading(s.at)),std::cos(trip.route.heading(s.at))};
         Point r=rightOf(forward);
         const Point platform=s.shelter(forward);
@@ -1623,7 +1869,7 @@ struct World::Data {
         if(!trip.exchanging&&!trip.ready)
             for(int i=0;i<trip.queued();++i) {
                 const bool walking=trip.approachRemaining(i)>0.f;
-                pedestrian(trip.waitingRider(i),yaw+(walking?(i%2==0?pi:0.f):1.57f),
+                pedestrian(traffic.stopFootway(trip,trip.waitingRider(i)),yaw+(walking?(i%2==0?pi:0.f):1.57f),
                            i+trip.index*11,walking?frameTime*9.f:0.f);
             }
         for(float side:{-1.f,1.f})for(float along:{-3.8f,3.8f}){
@@ -1655,7 +1901,14 @@ struct World::Data {
             } else {
                 const float walkTime=rider.duration-.65f;
                 if(age<walkTime) {
-                    from=rider.shelter;to=rider.door;fraction=std::clamp(age/walkTime,0.f,1.f);
+                    const float first=length(rider.shelter-rider.platform);
+                    const float total=first+length(rider.platform-rider.door);
+                    const float travel=std::clamp(age/walkTime,0.f,1.f)*total;
+                    if(travel<first) {
+                        from=rider.shelter;to=rider.platform;fraction=travel/first;
+                    } else {
+                        from=rider.platform;to=rider.door;fraction=(travel-first)/std::max(.01f,total-first);
+                    }
                 } else {
                     from=rider.door;to=rider.inside;fraction=std::clamp((age-walkTime)/.65f,0.f,1.f);
                     lift=.47f*fraction;
@@ -2056,7 +2309,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
                          std::min(1.55f,person.down*6.f));
     d.walkingRiders(trip);
     for(const auto& stop:trip.route.stops) {
-        if(length(stop.road-p)<270.f)d.canopy(trip,stop,signFont);
+        if(length(stop.road-p)<270.f)d.canopy(trip,stop,traffic,signFont);
     }
     if(d.cameraMode!=1)d.bus(trip);
     rlEnableBackfaceCulling();

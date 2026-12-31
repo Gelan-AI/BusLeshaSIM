@@ -45,7 +45,10 @@ int main(int argc,char** argv) {
         assert(length(articulated.trailerPosition()-articulated.position)>6);
         for(auto& spec:buses) {
             Trip speedLimited(map.routes[0],spec);
-            for(int i=0;i<2800;i++)speedLimited.update(.02f,{true,false,0});
+            for(int i=0;i<200;i++)speedLimited.update(.02f,{true,false,0});
+            const float previousSpeed=(spec.engine-.175f)*(1.f-std::pow(1.f-.033f*.02f,200))/.033f;
+            assert(speedLimited.speed>previousSpeed*1.25f);
+            for(int i=200;i<2800;i++)speedLimited.update(.02f,{true,false,0});
             assert(std::abs(speedLimited.speed*3.6f-spec.topSpeed)<.035f);
             speedLimited.damage=1.f;
             assert(speedLimited.limit()>spec.topSpeed*.8f);

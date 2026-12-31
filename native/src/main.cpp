@@ -350,7 +350,18 @@ public:
     void returnMenu(){audio.reset();traffic.reset();trip.reset();mouseLook=false;screen=Screen::Dispatch;mapView.fit(selected);}
     void operateDoors() {
         const bool wasOpen=trip->doors;
-        const std::string pending=trip->toggleDoors();
+        std::array<Point,12> queue{},exits{};
+        if(!wasOpen&&trip->atStop()) {
+            const auto yaw=trip->route.heading(trip->stop().at);
+            const Point direction{std::sin(yaw),std::cos(yaw)};
+            const auto platform=trip->stop().shelter(direction);
+            for(int i=0;i<int(queue.size());++i) {
+                queue[i]=traffic->stopFootway(*trip,trip->waitingRider(i));
+                const auto forward=(i%2==0?1.f:-1.f)*(8.f+float(i%6)*1.6f);
+                exits[i]=traffic->stopFootway(*trip,platform+direction*forward+rightOf(direction)*1.25f);
+            }
+        }
+        const std::string pending=trip->toggleDoors(queue,exits);
         if(!pending.empty()){say(pending);return;}
         toastTime=0;
         audio.doors(trip->doors);
@@ -691,7 +702,8 @@ public:
             panel(response,alpha(back,238),{96,118,144,255},9);
             DrawCircle(1221,108,4,traffic->police()==Traffic::Police::Following?Color{92,176,248,255}:Color{245,181,99,255});
             ui.text(traffic->police()==Traffic::Police::EnRoute?"ПАТРУЛЬ НАПРАВЛЕН":"ПАТРУЛЬ СЛЕДУЕТ ЗА ВАМИ",1234,98,15,white,true);
-            ui.text(traffic->police()==Traffic::Police::EnRoute?"Прибытие через "+std::to_string(int(std::ceil(traffic->eta())))+" с":"Остановитесь для проверки",1220,125,17,muted);
+            ui.text(traffic->police()==Traffic::Police::EnRoute?"Прибытие через "+std::to_string(int(std::ceil(traffic->eta())))+" с":
+                    "Патрулей в погоне "+std::to_string(traffic->activePatrols())+" / "+std::to_string(Traffic::patrolLimit),1220,125,17,muted);
         }
 
         panel({1307,676,270,171},alpha(back,243),{81,99,103,255},9);

@@ -19,6 +19,7 @@ private:
     AudioStream engine{};
     bool valid{},silent{},paused{};
     float crank{}, hum{}, noise{}, filtered{}, tire{}, impact{}, impactStrength{}, air{}, rainTap{};
+    float rollingLow{}, skidTone{}, skidSlow{}, skidLevel{}, skidPhase{};
     std::uint64_t sampleClock{};
     unsigned seed=0x518a9c3;
     unsigned lastCrash{};
