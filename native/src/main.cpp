@@ -269,8 +269,8 @@ class Game {
     float toastTime=0;
     std::string toast;
 public:
-    Game(const Map& m,const Assets& assets,bool software,bool noAudio):
-        map(m),ui(assets),mapView(m),world(m,assets),audio(assets,noAudio) {
+    Game(const Map& m,const Assets& assets,bool software,bool noAudio,bool compatibility):
+        map(m),ui(assets),mapView(m),world(m,assets,compatibility),audio(assets,noAudio) {
         if(software) {
             highGraphics=false;
             viewDistance=650;
@@ -676,11 +676,12 @@ void showStartupError(const char* message);
 #endif
 
 int main(int argc,char** argv) {
-    bool software=false,noAudio=false;
+    bool software=false,noAudio=false,compatibility=false;
     for(int i=1;i<argc;++i) {
         const std::string_view option=argv[i];
         if(option=="--software")software=true;
         if(option=="--no-audio")noAudio=true;
+        if(option=="--compatible-graphics")compatibility=true;
     }
     SetTraceLogLevel(LOG_WARNING);
 #ifdef _WIN32
@@ -704,8 +705,8 @@ int main(int argc,char** argv) {
         auto icon=LoadImageFromMemory(".png",iconBytes.data(),int(iconBytes.size()));
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
         const Map map(resources.read("novokuznetsk.nkz"));
-        stage="Renderer and audio";
-        Game game(map,resources,software,noAudio);
+        stage="Графика и звук";
+        Game game(map,resources,software,noAudio,compatibility);
         stage="Game loop";
         while(!WindowShouldClose()){
             float dt=std::min(.25f,GetFrameTime());

@@ -8,7 +8,7 @@ class World {
     struct Data;
     std::unique_ptr<Data> data;
 public:
-    World(const Map& map,const Assets& assets);
+    World(const Map& map,const Assets& assets,bool compatibility=false);
     ~World();
     World(const World&)=delete;
     bool cockpit() const;

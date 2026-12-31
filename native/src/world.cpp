@@ -226,6 +226,60 @@ void main(){
     vec3 fog=vec3(.674,.757,.802);
     finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
+// Keep the same terrain-mask format in the compatibility renderer. One sample
+// per fragment avoids derivative and integer-fetch paths on older drivers.
+const char* const compatibleFragment=R"(#version 330
+in vec3 worldPos;
+in vec3 normal;
+in vec2 uv;
+in vec4 color;
+uniform sampler2D texture0;
+uniform sampler2D grassMaterial;
+uniform sampler2D asphaltMaterial;
+uniform sampler2D sidewalkMaterial;
+uniform sampler2D gravelMaterial;
+uniform sampler2D waterMaterial;
+uniform vec3 groundTile;
+uniform vec4 colDiffuse;
+uniform vec3 cameraPos;
+uniform vec2 gait;
+uniform int foliage;
+uniform float water;
+uniform float tick;
+out vec4 finalColor;
+void main(){
+    vec4 texel;
+    if(groundTile.z>0.0){
+        vec2 p=worldPos.xz;
+        float cover=floor(texture(texture0,(p-groundTile.xy)*groundTile.z).r*255.0+0.5);
+        vec3 base;
+        if(cover<2.0)base=texture(grassMaterial,p/6.0).rgb*vec3(.69,1.0,.72);
+        else if(cover==2.0||cover==5.0)base=texture(gravelMaterial,p/8.0).rgb*.66;
+        else if(cover==4.0)base=texture(sidewalkMaterial,p/4.2).rgb*.8;
+        else if(cover==6.0)base=texture(waterMaterial,p/13.0+vec2(.019,.011)*tick).rgb*.8;
+        else {
+            base=texture(asphaltMaterial,p/7.0).rgb*.66;
+            if(cover==7.0||(cover>=120.0&&cover<=136.0))base=mix(base,vec3(.74,.72,.68),.85);
+        }
+        texel=vec4(base,1.0);
+    } else {
+        texel=texture(texture0,uv+vec2(.02,.012)*tick*water)*color*colDiffuse;
+    }
+    if(foliage==1||gait.x!=0.0){
+        if(texel.a<.36)discard;
+        texel.a=1.0;
+    }
+    vec3 n=normalize(normal);
+    if(foliage==1)n=vec3(0.0,1.0,0.0);
+    float lighting=.67+.43*max(dot(n,vec3(-.566,.786,-.249)),0.0);
+    float haze=smoothstep(100.0,1150.0,length(cameraPos-worldPos));
+    finalColor=vec4(mix(texel.rgb*lighting,vec3(.674,.757,.802),haze),texel.a);
+})";
+
+bool customShaderValid(Shader shader) {
+    return IsShaderValid(shader)&&shader.id!=rlGetShaderIdDefault();
+}
+
 const char* const depthVertex=R"(#version 330
 in vec3 vertexPosition;
 uniform mat4 mvp;
@@ -766,10 +820,15 @@ struct World::Data {
     float cachedTire{}; // wheel roll angle in radians
     bool entryWarmup=true;
 
-    explicit Data(const Map& data,const Assets& root):map(data),passengers(root) {
-        shader=LoadShaderFromMemory(vertexShader,fragmentShader);
-        if(!IsShaderValid(shader)||shader.id==rlGetShaderIdDefault())
-            throw std::runtime_error("The graphics driver could not compile the city renderer.");
+    explicit Data(const Map& data,const Assets& root,bool compatibility):map(data),passengers(root) {
+        if(!compatibility)shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+        if(!customShaderValid(shader)) {
+            compatibility=true;
+            TraceLog(LOG_WARNING,"Using the compatible city renderer");
+            shader=LoadShaderFromMemory(vertexShader,compatibleFragment);
+        }
+        if(!customShaderValid(shader))
+            throw std::runtime_error("Видеодрайвер не смог загрузить основной и резервный шейдеры города.");
         cameraUniform=GetShaderLocation(shader,"cameraPos");
         gaitUniform=GetShaderLocation(shader,"gait");
         poseUniform=GetShaderLocation(shader,"busPose[0]");
@@ -791,15 +850,19 @@ struct World::Data {
         shader.locs[SHADER_LOC_MAP_ROUGHNESS]=GetShaderLocation(shader,"sidewalkMaterial");
         shader.locs[SHADER_LOC_MAP_OCCLUSION]=GetShaderLocation(shader,"gravelMaterial");
         shader.locs[SHADER_LOC_MAP_HEIGHT]=GetShaderLocation(shader,"waterMaterial");
-        depth=LoadShaderFromMemory(depthVertex,depthFragment);
-        if(!IsShaderValid(depth)||depth.id==rlGetShaderIdDefault()) {
-            UnloadShader(shader);
-            throw std::runtime_error("The graphics driver could not compile the shadow renderer.");
+        if(!compatibility) {
+            depth=LoadShaderFromMemory(depthVertex,depthFragment);
+            if(customShaderValid(depth)) {
+                caster=LoadMaterialDefault();caster.shader=depth;
+                shadow=LoadRenderTexture(2048,2048);
+                if(shadow.id) {
+                    SetTextureFilter(shadow.texture,TEXTURE_FILTER_POINT);
+                    SetTextureWrap(shadow.texture,TEXTURE_WRAP_CLAMP);
+                }
+            } else {
+                TraceLog(LOG_WARNING,"Dynamic shadows unavailable on this graphics driver");
+            }
         }
-        caster=LoadMaterialDefault();caster.shader=depth;
-        shadow=LoadRenderTexture(2048,2048);
-        SetTextureFilter(shadow.texture,TEXTURE_FILTER_POINT);
-        SetTextureWrap(shadow.texture,TEXTURE_WRAP_CLAMP);
         for(int i=0;i<SurfaceCount;i++) {
             surface[i]=LoadMaterialDefault();surface[i].shader=shader;
             SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
@@ -876,7 +939,9 @@ struct World::Data {
         for(const auto& [name,sign]:stopSigns)UnloadTexture(sign);
         if(stationName.id)UnloadTexture(stationName);
         if(theatreName.id)UnloadTexture(theatreName);
-        UnloadRenderTexture(shadow);MemFree(caster.maps);MemFree(ground.maps);UnloadShader(depth);
+        if(shadow.id)UnloadRenderTexture(shadow);
+        MemFree(caster.maps);MemFree(ground.maps);
+        if(customShaderValid(depth))UnloadShader(depth);
         UnloadShader(shader);
     }
     float height(Point p)const{
@@ -1595,7 +1660,7 @@ struct World::Data {
 
 };
 
-World::World(const Map& map,const Assets& assets):data(std::make_unique<Data>(map,assets)) {}
+World::World(const Map& map,const Assets& assets,bool compatibility):data(std::make_unique<Data>(map,assets,compatibility)) {}
 World::~World()=default;
 bool World::cockpit()const{return data->cameraMode==1;}
 void World::changeCamera(){
@@ -1628,6 +1693,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const auto p=trip.position;
     d.stream(p,view,viewDistance);
     const auto shadowCenter=p+view*13;
+    highQuality=highQuality&&d.shadow.id!=0;
     if(highQuality&&length(d.previousShadow-shadowCenter)>6)d.drawShadow({std::round(shadowCenter.x*4)/4,std::round(shadowCenter.z*4)/4});
     const float shadowFlag=highQuality?1.f:0.f;
     SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
