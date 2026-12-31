@@ -20,7 +20,8 @@ SRTM courtesy of NASA, NGA and USGS.
 
 Building textures, sky and vehicle menu illustrations are generated game assets.
 Vehicle roster references: https://fotobus.msk.ru/depot/1181 and https://fotobus.msk.ru/depot/6401
-The Russian public-address recordings are generated in Sound using a fictional announcer voice.
+The Russian public-address recordings were synthesized offline with Piper (ru_RU-irina-medium).
+https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium
 
 Visual references for modeled architecture in Novokuznetsk (reference only)
 https://commons.wikimedia.org/wiki/File:Novokuznetsk_railway_station_renovated.jpg

@@ -11,9 +11,9 @@ public:
     ~GameAudio();
     bool muted() const { return silent; }
     void toggleMute();
-    void update(const Trip* trip,const Traffic* traffic,bool active);
+    void update(const Trip* trip,const Traffic* traffic,bool driving,bool allowSpeech);
     void reset();
-    void message(const std::string& phrase,const std::string& stop={});
+    void message(const std::string& phrase,const std::string& stop={},bool repeat=false);
     void doors(bool open);
 private:
     AudioStream engine{};
@@ -24,7 +24,13 @@ private:
     unsigned lastCrash{};
     std::array<short,1024> waveform{};
     std::unordered_map<std::string,Sound> speech;
-    std::deque<std::string> waiting;
+    struct Announcement {
+        const Sound* phrase{};
+        const Sound* stop{};
+        bool operator==(const Announcement&) const = default;
+    };
+    std::deque<Announcement> waiting;
+    Announcement announcement{};
     const Sound* current{};
-    void enqueue(const std::string& key);
+    const Sound* nextClip{};
 };

@@ -18,14 +18,18 @@ GameAudio::GameAudio(const Assets& assets) {
             const auto tab=line.find('\t');
             if(tab==std::string::npos)continue;
             const auto key=line.substr(0,tab);
-            const auto bytes=assets.read(line.substr(tab+1));
-            const auto wave=LoadWaveFromMemory(".wav",bytes.data(),int(bytes.size()));
-            if(!IsWaveValid(wave))continue;
-            const auto sound=LoadSoundFromWave(wave);
-            UnloadWave(wave);
-            if(IsSoundValid(sound)) {
-                SetSoundVolume(sound,.77f);
-                speech.emplace(key,sound);
+            try {
+                const auto bytes=assets.read(line.substr(tab+1));
+                const auto wave=LoadWaveFromMemory(".wav",bytes.data(),int(bytes.size()));
+                if(!IsWaveValid(wave))continue;
+                const auto sound=LoadSoundFromWave(wave);
+                UnloadWave(wave);
+                if(IsSoundValid(sound)) {
+                    SetSoundVolume(sound,.87f);
+                    if(!speech.emplace(key,sound).second)UnloadSound(sound);
+                }
+            } catch(const std::exception& e) {
+                TraceLog(LOG_WARNING,"Announcement %s: %s",key.c_str(),e.what());
             }
         }
     } catch(const std::exception& e) {
@@ -40,7 +44,8 @@ GameAudio::~GameAudio() {
 }
 void GameAudio::reset() {
     if(current)StopSound(*current);
-    current=nullptr;
+    current=nextClip=nullptr;
+    announcement={};
     paused=false;
     waiting.clear();
     impact=impactStrength=air=0;
@@ -50,33 +55,40 @@ void GameAudio::toggleMute() {
     silent=!silent;
     if(silent){reset();if(valid)PauseAudioStream(engine);}
 }
-void GameAudio::enqueue(const std::string& key) {
-    if(!silent&&waiting.size()<7&&speech.contains(key))waiting.push_back(key);
-}
-void GameAudio::message(const std::string& phrase,const std::string& stop) {
-    enqueue(phrase);
-    if(!stop.empty())enqueue(stop);
+void GameAudio::message(const std::string& phrase,const std::string& stop,bool repeat) {
+    if(silent)return;
+    const auto find=[this](const std::string& key) -> const Sound* {
+        const auto found=speech.find(key);
+        return found==speech.end()?nullptr:&found->second;
+    };
+    const Announcement line{find(phrase),stop.empty()?nullptr:find(stop)};
+    if(!line.phrase||(!stop.empty()&&!line.stop))return;
+    if(repeat&&((current&&announcement==line)||std::find(waiting.begin(),waiting.end(),line)!=waiting.end()))return;
+    waiting.push_back(line);
 }
 void GameAudio::doors(bool open) {
     air=open?.30f:.53f;
 }
-void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
+void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool allowSpeech) {
     if(!valid&&!current&&speech.empty())return;
-    if(!active||!trip||silent) {
-        if(valid&&IsAudioStreamPlaying(engine))PauseAudioStream(engine);
+    if((!driving||silent)&&valid&&IsAudioStreamPlaying(engine))PauseAudioStream(engine);
+    if(!allowSpeech||!trip||silent) {
         if(current&&!paused){PauseSound(*current);paused=true;}
         return;
     }
     if(current&&paused){ResumeSound(*current);paused=false;}
     if(!current||!IsSoundPlaying(*current)) {
-        current=nullptr;
-        if(!waiting.empty()) {
-            current=&speech.at(waiting.front());
+        current=nextClip;
+        nextClip=nullptr;
+        if(!current&&!waiting.empty()) {
+            announcement=waiting.front();
             waiting.pop_front();
-            PlaySound(*current);
+            current=announcement.phrase;
+            nextClip=announcement.stop;
         }
+        if(current)PlaySound(*current);
     }
-    if(!valid)return;
+    if(!valid||!driving)return;
     if(!IsAudioStreamPlaying(engine))ResumeAudioStream(engine);
     if(!IsAudioStreamPlaying(engine))PlayAudioStream(engine);
     if(!IsAudioStreamProcessed(engine))return;
@@ -91,7 +103,7 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
     const auto horn=traffic?traffic->horns(trip->position):std::array<float,3>{};
     constexpr float pitches[]{276.f,426.f,592.f};
     constexpr float wrapping=6.283185307f, sample=1.f/22050;
-    const float speaking=current?.61f:1.f;
+    const float speaking=current?.44f:1.f;
     for(auto& pcm:waveform) {
         crank=std::fmod(crank+wrapping*(31.f+speed*3.55f)*sample,wrapping);
         hum=std::fmod(hum+wrapping*(16.3f+speed*1.72f)*sample,wrapping);
@@ -117,7 +129,7 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool active) {
         }
         impact=std::max(0.f,impact-sample);
         air=std::max(0.f,air-sample);
-        pcm=short(std::clamp(drive*speaking+crush+doors+(siren+horns)*speaking,-32000.f,32000.f));
+        pcm=short(std::clamp((drive+crush+doors+siren+horns)*speaking,-32000.f,32000.f));
     }
     UpdateAudioStream(engine,waveform.data(),int(waveform.size()));
 }

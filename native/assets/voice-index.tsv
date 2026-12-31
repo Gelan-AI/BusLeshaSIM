@@ -3,17 +3,125 @@
 @doors	voice-02.wav
 @final	voice-03.wav
 @welcome	voice-04.wav
-Советская площадь	voice-05.wav
-Сквер Доблести и Славы	voice-06.wav
-Автосервис	voice-07.wav
-Индустриальная улица	voice-08.wav
-Завод ферросплавов	voice-09.wav
-Школа №8	voice-10.wav
-Кирова	voice-11.wav
-Универмаг	voice-12.wav
-СибГИУ	voice-13.wav
-Гостиница «Новокузнецкая»	voice-14.wav
-Спортсмен	voice-15.wav
-Бульвар Героев	voice-16.wav
-Магазин Светлана	voice-17.wav
-Русь хлеб	voice-18.wav
+30-й квартал	voice-05.wav
+6-й км	voice-06.wav
+7-й квартал	voice-07.wav
+8-й квартал	voice-08.wav
+АТС	voice-09.wav
+Абашево	voice-10.wav
+Автоколонна № 1339	voice-11.wav
+Автосервис	voice-12.wav
+Администрация Новоильинского района	voice-13.wav
+Анодная	voice-14.wav
+Аптека	voice-15.wav
+Аптека №103	voice-16.wav
+Артельная	voice-17.wav
+Байдаевский рынок	voice-18.wav
+Берёзка	voice-19.wav
+Бульвар Героев	voice-20.wav
+Бызово	voice-21.wav
+Верхняя Островская	voice-22.wav
+Ветеран Запсиба	voice-23.wav
+Водная	voice-24.wav
+Водоканал	voice-25.wav
+ГИДУВ	voice-26.wav
+Горбольница №1	voice-27.wav
+Гостиница «Новокузнецкая»	voice-28.wav
+Гранд Медика	voice-29.wav
+ДК Алюминщик	voice-30.wav
+ДК Строителей	voice-31.wav
+ДК имени Гоголя	voice-32.wav
+Дворец спорта	voice-33.wav
+Доминго	voice-34.wav
+Ж/Д Вокзал (проспект Бардина)	voice-35.wav
+Ж/Д Вокзал (проспект Курако)	voice-36.wav
+Ж/Д Вокзал (проспект Металлургов)	voice-37.wav
+Железнодорожный вокзал	voice-38.wav
+ЗКПД	voice-39.wav
+Завод ферросплавов	voice-40.wav
+Заводская	voice-41.wav
+Золушка	voice-42.wav
+Зона отдыха	voice-43.wav
+Зыряновская улица	voice-44.wav
+Ильинский мост	voice-45.wav
+Индустриальная улица	voice-46.wav
+КХМ	voice-47.wav
+Канал	voice-48.wav
+Карьерная	voice-49.wav
+Кирова	voice-50.wav
+Комсомольская площадка	voice-51.wav
+Краеведческий музей	voice-52.wav
+Крытый рынок	voice-53.wav
+Кузбасстрансмет	voice-54.wav
+Левый берег	voice-55.wav
+Лицей №70	voice-56.wav
+Магазин «Губернский»	voice-57.wav
+Магазин Светлана	voice-58.wav
+Магазин №14	voice-59.wav
+Малоэтажка	voice-60.wav
+Машзавод	voice-61.wav
+Музей искусств	voice-62.wav
+Нефтебаза	voice-63.wav
+Новокузнецкий драматический театр	voice-64.wav
+Ноградская улица	voice-65.wav
+Парк Гагарина	voice-66.wav
+Площадь Маяковского	voice-67.wav
+Площадь Побед	voice-68.wav
+Площадь Торжеств	voice-69.wav
+Подстанция	voice-70.wav
+Пожарная часть	voice-71.wav
+Проектная	voice-72.wav
+Промышленная	voice-73.wav
+Проспект Строителей	voice-74.wav
+Проспект Шахтёров	voice-75.wav
+Рабочий посёлок	voice-76.wav
+Рембыттехника	voice-77.wav
+Речной вокзал	voice-78.wav
+Роддом	voice-79.wav
+Ростелеком	voice-80.wav
+Рудничная улица	voice-81.wav
+Русь хлеб	voice-82.wav
+СШМНУ	voice-83.wav
+Сад Металлургов	voice-84.wav
+Садовая	voice-85.wav
+СибГИУ	voice-86.wav
+Сквер Доблести и Славы	voice-87.wav
+Сквер борцов революции	voice-88.wav
+Собор Рождества Христова	voice-89.wav
+Советская площадь	voice-90.wav
+Спортсмен	voice-91.wav
+Стадион	voice-92.wav
+Станция Островская	voice-93.wav
+ТРЦ «Сити Молл»	voice-94.wav
+ТЦ «Метро»	voice-95.wav
+ТЦ «Ника»	voice-96.wav
+Тарная	voice-97.wav
+Тарный комбинат	voice-98.wav
+Театр Металлургов	voice-99.wav
+Терсь	voice-100.wav
+Техникум	voice-101.wav
+Трест	voice-102.wav
+Трест КМС	voice-103.wav
+Улица Веры Соломиной	voice-104.wav
+Улица Герцена	voice-105.wav
+Улица Климасенко	voice-106.wav
+Улица Космонавтов	voice-107.wav
+Улица Метёлкина	voice-108.wav
+Улица Павловского	voice-109.wav
+Улица Радищева	voice-110.wav
+Улица Суворова	voice-111.wav
+Улица Толбухина	voice-112.wav
+Улица Филиппова	voice-113.wav
+Улица Шолохова	voice-114.wav
+Универбыт	voice-115.wav
+Универмаг	voice-116.wav
+Универсал (по требованию)	voice-117.wav
+Универсам	voice-118.wav
+ЦВТИ	voice-119.wav
+Цирк	voice-120.wav
+Черёмушки	voice-121.wav
+Шахтёр	voice-122.wav
+Школа № 53	voice-123.wav
+Школа №8	voice-124.wav
+Юбилейная	voice-125.wav
+Ярославская улица	voice-126.wav

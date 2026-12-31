@@ -260,7 +260,7 @@ class Game {
     bool stopList=false,highGraphics=true,mouseLook=false,cursorCaptured=false;
     bool toggleFullscreen=false;
     Point navigator{1e6f,1e6f};
-    int lastAnnouncement=-1, lastArrival=-1;
+    int lastArrival=-1;
     unsigned seenCrash=0;
     Traffic::Police previousPolice=Traffic::Police::None;
     float viewDistance=1080;
@@ -292,7 +292,7 @@ public:
         trip=std::make_unique<Trip>(map.routes[selected],buses[model]);screen=Screen::Trip;
         mouseLook=true;
         traffic=std::make_unique<Traffic>(map,trip->route);
-        lastAnnouncement=lastArrival=-1;seenCrash=0;previousPolice=Traffic::Police::None;
+        lastArrival=-1;seenCrash=0;previousPolice=Traffic::Police::None;
         audio.reset();
         audio.message("@welcome");
         world.resetCamera();toastTime=0;navigator={1e6f,1e6f};
@@ -309,11 +309,13 @@ public:
         if(!pending.empty()){say(pending);return;}
         toastTime=0;
         audio.doors(trip->doors);
-        if(wasOpen)audio.message("@doors");
-        else if(lastArrival!=trip->index) {
+        if(wasOpen) {
+            audio.message("@doors");
+            if(!trip->finished)audio.message("@next",trip->stop().name);
+        } else if(lastArrival!=trip->index) {
             lastArrival=trip->index;
+            audio.message("@arrival",trip->stop().name);
             if(trip->index+1==int(trip->route.stops.size()))audio.message("@final");
-            else if(trip->index!=0)audio.message("@arrival",trip->stop().name);
         }
     }
     void controls() {
@@ -347,7 +349,7 @@ public:
         if(pressed(KEY_R))switchDirection();
         if(pressed(KEY_T)&&trip->recover())say("Автобус возвращён к текущей остановке");
         if(pressed(KEY_M)){audio.toggleMute();say(audio.muted()?"Звук выключен":"Звук включён");}
-        if(pressed(KEY_V))audio.message("@next",trip->stop().name);
+        if(pressed(KEY_V))audio.message(trip->doors?"@arrival":"@next",trip->stop().name,true);
     }
     void syncCursor() {
         const bool active=screen==Screen::Trip&&mouseLook&&IsWindowFocused();
@@ -398,12 +400,8 @@ public:
                 else if(previousPolice==Traffic::Police::Following)say("Патруль завершил проверку");
                 previousPolice=traffic->police();
             }
-            if(!trip->doors&&trip->index>0&&trip->index!=lastAnnouncement&&trip->remaining()<124&&trip->remaining()>16) {
-                lastAnnouncement=trip->index;
-                audio.message("@next",trip->stop().name);
-            }
         }
-        audio.update(trip.get(),traffic.get(),screen==Screen::Trip);
+        audio.update(trip.get(),traffic.get(),screen==Screen::Trip,screen==Screen::Trip||screen==Screen::Finish);
         if(!trip){
             mapView.input(ui,stopList&&CheckCollisionPointRec(ui.mouse,{1100,195,388,565}));
             mapView.update(ui);
