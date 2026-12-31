@@ -17,6 +17,7 @@ struct Vehicle {
     float roll{}, rollSpeed{}, detachedTime{}, hornTime{}, hornCooldown{}, waitBehind{};
     std::array<float,4> dents{};
     bool detached{};
+    unsigned audioId{};
     int direction{1};
     const Feature* road{};
     float roadStart{}, roadLength{};
@@ -35,16 +36,42 @@ struct Crash {
     bool traffic{};
 };
 
+struct Crossing {
+    Point center,along;
+    float halfWidth{},phase{};
+    bool controlled{};
+    bool red(float time) const;
+    bool walk(float time) const;
+};
+struct StreetPerson {
+    Point position{},from{},to{},velocity{};
+    float yaw{},step{},down{};
+    unsigned style{};
+    std::size_t crossing{};
+    bool waiting{},sidewalk{};
+};
+enum class Violation { None, Collision, Pedestrian, RedLight };
+struct TrafficNoise {
+    float horn{},siren{},pitch{},phase{};
+    unsigned id{};
+    float pan{};
+};
+
+class World;
+
 class Traffic {
 public:
     enum class Police { None, EnRoute, Following };
     Traffic(const Map& map,const Route& route);
-    void update(Trip& trip,float dt);
+    void update(Trip& trip,float dt,const World* world=nullptr);
     std::span<const Vehicle> all() const { return vehicles; }
     Police police() const {return policeState;}
     float eta() const {return responseTime;}
-    float siren(Point ear) const;
-    std::array<float,3> horns(Point ear) const;
+    std::span<const Crossing> crossings() const { return crosswalks; }
+    std::span<const StreetPerson> people() const { return pedestrians; }
+    std::size_t audible(Point ear,std::span<TrafficNoise> output,float listenerHeading=0.f) const;
+    unsigned violations() const { return citationCount; }
+    Violation latestViolation() const { return citation; }
     const Crash& latestCrash()const{return recent;}
 private:
     const Map& map_;
@@ -54,11 +81,19 @@ private:
     std::vector<const Feature*> crossingRoads;
     std::vector<const Feature*> nearbyBuildings;
     std::deque<Point> history, pursuit;
+    std::vector<Crossing> crosswalks;
+    std::vector<StreetPerson> pedestrians;
+    std::vector<bool> crossingOccupied;
+    float peopleTimer{};
+    unsigned nextVehicleId{},citationCount{};
+    Violation citation=Violation::None;
+    void cite(Violation reason);
+    void updatePeople(const Trip& trip,float dt);
     std::uint32_t pattern{};
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};
     Police policeState=Police::None;
-    Point lastCheck{1e6f,1e6f};
+    Point lastCheck{1e6f,1e6f}, lastPlayer{1e6f,1e6f};
     unsigned serial{};
     void seedTraffic(float progress);
     float random();

@@ -7,9 +7,9 @@ Open Database License 1.0, https://www.openstreetmap.org/copyright
 Stops and their sequence from the published WikiRoutes directions
 https://wikiroutes.info/novokuznetsk?routes=15518
 https://wikiroutes.info/novokuznetsk?routes=15520
-https://wikiroutes.info/novokuznetsk?routes=15537
+https://wikiroutes.info/novokuznetsk?routes=15623
 https://wikiroutes.info/novokuznetsk?routes=68853
-https://wikiroutes.info/novokuznetsk?routes=15567
+https://wikiroutes.info/novokuznetsk?routes=34976
 https://wikiroutes.info/novokuznetsk?routes=68852
 The game uses OSRM-reconstructed geometry between published stops.
 
@@ -18,7 +18,7 @@ https://registry.opendata.aws/terrain-tiles/
 The land elevation in the simulated area is derived primarily from SRTM.
 SRTM courtesy of NASA, NGA and USGS.
 
-Building textures, sky and vehicle menu illustrations are generated game assets.
+Building textures, fallback sky and vehicle menu illustrations are generated game assets.
 Vehicle roster references: https://fotobus.msk.ru/depot/1181 and https://fotobus.msk.ru/depot/6401
 The Russian public-address recordings were synthesized offline with Piper (ru_RU-irina-medium).
 https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium
@@ -29,11 +29,12 @@ https://commons.wikimedia.org/wiki/File:Novokuznetsk_DramaTheatre.jpg
 https://commons.wikimedia.org/wiki/File:Novokuznetsk-MetallurgovStreet-6.jpg
 https://commons.wikimedia.org/wiki/File:Novokuznetsk_trolleybus_046.JPG
 
-Photographic ground materials from Poly Haven, CC0
+Photographic ground materials and sky panorama from Poly Haven, CC0
 https://polyhaven.com/a/asphalt_04
 https://polyhaven.com/a/grass_ground
 https://polyhaven.com/a/concrete_pavement
 https://polyhaven.com/a/gravelly_sand
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
 
 Passenger meshes and textures adapted from MakeHuman CC0 assets
 HM08 base mesh, macrodetails, system eyes, hair, eyebrows, casual outfits and shoes

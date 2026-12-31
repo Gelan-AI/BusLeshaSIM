@@ -16,5 +16,8 @@ public:
     void resetCamera();
     void look(Vector2 movement,float zoom);
     float viewHeading(float busYaw) const;
-    void draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality);
+    float viewElevation() const;
+    float surfaceHeight(Point point,bool allowDeck) const;
+    void followRoadHeight(Trip& trip,float dt) const;
+    void draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain=0.f);
 };

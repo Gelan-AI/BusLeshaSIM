@@ -19,7 +19,9 @@ int main(int argc,char** argv) {
         assert(manual.steering>.57f&&manual.yaw==initial);
         for(int i=0;i<110;i++)manual.update(.02f,{true,false,1});
         assert(angleDiff(initial,manual.yaw)>.2f);
-        assert(!manual.switchDirection());
+        assert(!manual.reverse);
+        manual.update(.02f,{false,false,0,true});
+        assert(!manual.reverse);
 
         assert(manual.recover());
         const auto start=manual.position;
@@ -30,8 +32,8 @@ int main(int argc,char** argv) {
         assert(manual.speed*3.6f<=buses[0].topSpeed+.015f);
         for(int i=0;i<320;i++)manual.update(.02f,{false,true,0});
         const Point before=manual.position;
-        assert(manual.switchDirection()&&manual.reverse);
-        for(int i=0;i<580;i++)manual.update(.02f,{true,false,0});
+        for(int i=0;i<580;i++)manual.update(.02f,{false,false,0,true});
+        assert(manual.reverse);
         assert(dot(manual.position-before,direction)<-16);
         assert(manual.signedSpeed()<-.3f&&manual.speed*3.6f<=manual.limit()+.01f);
         assert(manual.recover()&&!manual.reverse&&manual.atStop());
@@ -45,6 +47,8 @@ int main(int argc,char** argv) {
             Trip speedLimited(map.routes[0],spec);
             for(int i=0;i<2800;i++)speedLimited.update(.02f,{true,false,0});
             assert(std::abs(speedLimited.speed*3.6f-spec.topSpeed)<.035f);
+            speedLimited.damage=1.f;
+            assert(speedLimited.limit()>spec.topSpeed*.8f);
         }
         std::cout<<"Free driving, stationary steering, reverse and model-specific limits passed\n";
     }
@@ -58,10 +62,14 @@ int main(int argc,char** argv) {
             for(std::size_t stop=0;stop<route.stops.size();++stop) {
                 if(stop>0)assert(trip.recover());
                 assert(trip.atStop()&&trip.index==int(stop));
+                const auto parked=trip.position;
+                trip.position=parked+Point{25.f,0.f};
+                assert(!trip.toggleDoors().empty()&&!trip.doors);
+                trip.position=parked;
                 assert(trip.toggleDoors().empty());
                 const Point position=trip.position;
                 assert(!trip.toggleDoors().empty());
-                for(int i=0;i<4200&&trip.exchanging;i++)trip.update(delta,{true,false,0});
+                for(int i=0;i<7200&&trip.exchanging;i++)trip.update(delta,{true,false,0});
                 assert(trip.ready&&length(trip.position-position)<.001f&&trip.passengers<=bus.capacity);
                 assert(trip.toggleDoors().empty());
                 ++served;

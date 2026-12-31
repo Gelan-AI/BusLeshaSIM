@@ -11,18 +11,18 @@ public:
     ~GameAudio();
     bool muted() const { return silent; }
     void toggleMute();
-    void update(const Trip* trip,const Traffic* traffic,bool driving,bool allowSpeech);
+    void update(const Trip* trip,const Traffic* traffic,bool driving,bool allowSpeech,float rain,float listenerHeading);
     void reset();
     void message(const std::string& phrase,const std::string& stop={},bool repeat=false);
     void doors(bool open);
 private:
     AudioStream engine{};
     bool valid{},silent{},paused{};
-    float crank{}, hum{}, sirenPhase{}, sirenWail{}, noise{}, filtered{}, tire{}, impact{}, impactStrength{}, air{};
-    std::array<float,3> hornPhase{}, hornLevel{};
+    float crank{}, hum{}, noise{}, filtered{}, tire{}, impact{}, impactStrength{}, air{}, rainTap{};
+    std::uint64_t sampleClock{};
     unsigned seed=0x518a9c3;
     unsigned lastCrash{};
-    std::array<short,1024> waveform{};
+    std::array<short,2048> waveform{};
     std::unordered_map<std::string,Sound> speech;
     struct Announcement {
         const Sound* phrase{};

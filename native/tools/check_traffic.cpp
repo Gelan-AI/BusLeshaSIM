@@ -63,7 +63,9 @@ int main(int argc,char** argv) {
     assert(traffic.police()==Traffic::Police::EnRoute);
     for(int i=0;i<250&&traffic.police()!=Traffic::Police::Following;i++)traffic.update(trip,.031f);
     assert(traffic.police()==Traffic::Police::Following);
-    assert(traffic.siren(trip.position)>.23f);
+    std::array<TrafficNoise,32> sources{};
+    const auto heard=traffic.audible(trip.position,sources);
+    assert(std::any_of(sources.begin(),sources.begin()+heard,[](auto source){return source.siren>.23f;}));
     for(int i=0;i<700&&traffic.police()!=Traffic::Police::None;i++)traffic.update(trip,.031f);
     assert(traffic.police()==Traffic::Police::None);
     std::cout<<"Oriented collision, impulse, damage, dispatch delay, pursuit and pull-over passed\n";

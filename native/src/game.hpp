@@ -51,6 +51,12 @@ struct Route {
     std::string street(float at) const;
 };
 struct Label { std::string name; Point point; };
+struct StreetSign {
+    std::string name;
+    Point point;
+    float yaw{},height{};
+    bool mounted{};
+};
 struct Terrain {
     int x{},z{},step{},width{},height{};
     std::vector<std::int16_t> samples;
@@ -60,6 +66,7 @@ struct Map {
     Terrain terrain;
     std::vector<Feature> land, water, roads, localLand, localWater, localRoads, buildings, props;
     std::vector<Label> labels;
+    std::vector<StreetSign> signs;
     std::vector<Route> routes;
     explicit Map(std::span<const unsigned char> bytes);
 };
@@ -76,7 +83,17 @@ struct Bus {
     float trailerLength() const { return length-cabLength(); }
 };
 extern const std::array<Bus,8> buses;
-struct Inputs { bool gas{}, brake{}; float steer{}; };
+float frontDoorCenter(float cabLength);
+float frontDoorWidth(float cabLength);
+struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; };
+
+struct RiderWalk {
+    Point inside, door, shelter, street;
+    float start{}, duration{};
+    int style{};
+    bool leaving{}, counted{};
+};
+
 
 class Trip {
 public:
@@ -85,12 +102,14 @@ public:
     Point position{};
     float yaw{}, trailerYaw{}, speed{}, steering{}, progress{}, elapsed{}, doorAnimation{};
     float damage{},shake{},collisionYaw{},routeOffset{};
+    float lateralSpeed{},directionHold{},height{},verticalSpeed{};
+    bool elevated{},falling{},heightKnown{},headlights{},horn{};
+    std::vector<RiderWalk> riders;
     std::array<float,4> dents{},tailDents{};
     Point slideVelocity{};
     int index{}, passengers{}, transported{}, boarded{};
     bool doors{}, ready{}, parked{true}, finished{}, reverse{}, missed{};
     int remainingOff{},remainingOn{}, totalOff{},totalOn{};
-    float exchangeTimer{};
     bool exchanging{};
     Trip(const Route& r,const Bus& b);
     void update(float dt,Inputs inputs);
@@ -104,10 +123,13 @@ public:
     int queued() const;
     int alightCount() const;
     std::string toggleDoors();
-    bool switchDirection();
+    Point frontDoor() const;
+    Point waitingRider(int i) const;
+    float approachRemaining(int i) const;
     bool recover();
     void applyContact(Point correction,Point deltaV,float spin);
 private:
     Point lastProjection{};
+    float timeNearStop{};
     void updateNavigation();
 };

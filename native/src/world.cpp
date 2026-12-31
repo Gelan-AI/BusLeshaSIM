@@ -79,6 +79,9 @@ uniform vec3 groundTile;
 uniform mat4 sunViewProjection;
 uniform vec4 colDiffuse;
 uniform vec3 cameraPos;
+uniform vec4 headLamp;
+uniform vec2 lampDirection;
+uniform float rainfall;
 uniform vec2 finish;
 uniform float water;
 uniform float tick;
@@ -88,6 +91,16 @@ uniform vec4 busSize;
 uniform vec2 gait;
 uniform int foliage;
 out vec4 finalColor;
+float headlight(){
+    if(headLamp.w<.5)return 0.;
+    vec2 delta=worldPos.xz-headLamp.xz;
+    float forward=dot(delta,lampDirection);
+    float side=abs(dot(delta,vec2(-lampDirection.y,lampDirection.x)));
+    if(forward<.3)return 0.;
+    return smoothstep(.3,1.3,forward)*(1.-smoothstep(8.,50.,forward))*
+        (1.-smoothstep(.75+forward*.10,1.6+forward*.24,side))*
+        (1.-smoothstep(.9,4.0,abs(worldPos.y-headLamp.y)));
+}
 const vec3 sunDirection=vec3(-.566,.786,-.249);
 float visibility(vec3 n) {
     if(shadows<.5) return 1.;
@@ -145,6 +158,7 @@ void main(){
     vec2 sampleUv=uv+vec2(.02,.012)*tick*liquid;
     vec4 texel;
     vec2 properties=finish;
+    float pavement=step(.803,finish.y)*step(finish.y,.82);
     if(groundTile.z>0.){
         vec2 p=worldPos.xz;
         vec2 mx=dFdx(p),my=dFdy(p);
@@ -174,7 +188,8 @@ void main(){
         }
         texel=vec4(base,1.);
         int cover=f.y<.5?(f.x<.5?a:b):(f.x<.5?c:e);
-        if(cover==3||cover==7)properties=vec2(.055,.81);
+        pavement=(cover==3||cover==7)?1.:0.;
+        if(pavement>.5)properties=vec2(.055,.81);
         if(cover==6){liquid=1.;properties=vec2(.47,.35);}
     } else {
         texel=texture(texture0,sampleUv,lod)*colDiffuse*color;
@@ -218,12 +233,24 @@ void main(){
     }
     vec3 colorLinear=base*(sky+(direct*.99+.06)*ndl*vec3(1.,.928,.81))+reflected*(rim*.34+properties.x*.105)+hot*vec3(1.,.9,.76);
     if(liquid>.5){
-        float sparkle=sin(uv.x*12.+uv.y*8.+tick*.81)*sin(uv.x*6.-uv.y*11.+tick*.72);
-        colorLinear+=vec3(.043,.079,.098)*max(0.,sparkle);
+        vec2 p=worldPos.xz;
+        float waves=sin(dot(p,vec2(1.3,.73))+tick*2.15)*.64+
+                    sin(dot(p,vec2(-.52,2.4))-tick*1.27)*.36;
+        float fresnel=pow(1.-clamp(dot(n,v),0.,1.),4.);
+        colorLinear=mix(colorLinear,vec3(.114,.23,.33),fresnel*.68);
+        colorLinear+=vec3(.043,.079,.098)*max(0.,waves)*(.25+.75*fresnel);
     }
+    colorLinear*=1.-rainfall*.29;
+    if(rainfall>.01&&pavement>.5){
+        vec2 wet=worldPos.xz;
+        float patches=smoothstep(.35,.76,sin(wet.x*.74+sin(wet.y*.53))*.32+sin(wet.y*1.17-wet.x*.43)*.27+.54);
+        float grazing=pow(1.-facing,3.);
+        colorLinear=mix(colorLinear,colorLinear*.62+vec3(.106,.13,.16)*grazing,patches*rainfall*.72);
+    }
+    colorLinear+=base*headlight()*vec3(.92,.76,.53)*(1.+rainfall*pavement*.39);
     vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
     float haze=1.-exp(-pow(d*.00148,1.18));
-    vec3 fog=vec3(.674,.757,.802);
+    vec3 fog=mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall);
     finalColor=vec4(mix(rgb,fog,clamp(haze,0.,.97)),texel.a);
 })";
 // Keep the same terrain-mask format in the compatibility renderer. One sample
@@ -242,6 +269,9 @@ uniform sampler2D waterMaterial;
 uniform vec3 groundTile;
 uniform vec4 colDiffuse;
 uniform vec3 cameraPos;
+uniform vec4 headLamp;
+uniform vec2 lampDirection;
+uniform float rainfall;
 uniform vec2 gait;
 uniform int foliage;
 uniform float water;
@@ -273,7 +303,13 @@ void main(){
     if(foliage==1)n=vec3(0.0,1.0,0.0);
     float lighting=.67+.43*max(dot(n,vec3(-.566,.786,-.249)),0.0);
     float haze=smoothstep(100.0,1150.0,length(cameraPos-worldPos));
-    finalColor=vec4(mix(texel.rgb*lighting,vec3(.674,.757,.802),haze),texel.a);
+    vec2 delta=worldPos.xz-headLamp.xz;
+    float front=dot(delta,lampDirection);
+    float side=abs(dot(delta,vec2(-lampDirection.y,lampDirection.x)));
+    float beam=headLamp.w*smoothstep(.3,1.3,front)*(1.-smoothstep(8.,50.,front))*
+        (1.-smoothstep(1.+max(0.,front)*.12,2.+max(0.,front)*.24,side))*(1.-smoothstep(.9,4.,abs(worldPos.y-headLamp.y)));
+    vec3 lit=texel.rgb*(lighting*(1.-rainfall*.30)+beam*vec3(.82,.71,.50));
+    finalColor=vec4(mix(lit,mix(vec3(.674,.757,.802),vec3(.43,.48,.53),rainfall),haze),texel.a);
 })";
 
 bool customShaderValid(Shader shader) {
@@ -570,7 +606,7 @@ Mesh busTire() {
     }
     return g.upload();
 }
-Mesh busSkirt(float length,float width,float height,std::span<const float> axles) {
+Mesh busSkirt(float length,float width,float height,std::span<const float> axles,bool cab) {
     Geometry g;
     const float top=height*.50f,wall=width*.497f;
     const int steps=int(std::ceil(length/.085f));
@@ -586,6 +622,7 @@ Mesh busSkirt(float length,float width,float height,std::span<const float> axles
         const float a=std::lerp(-length*.5f+.033f,length*.5f-.033f,float(i)/steps);
         const float b=std::lerp(-length*.5f+.033f,length*.5f-.033f,float(i+1)/steps);
         for(float side:{-1.f,1.f}) {
+            if(cab&&side<0&&std::abs((a+b)*.5f-frontDoorCenter(length))<frontDoorWidth(length)*.5f)continue;
             const auto v0=Vector3{side*wall,bottom(a),a},v1=Vector3{side*wall,bottom(b),b};
             const auto t0=Vector3{side*wall,top,a},t1=Vector3{side*wall,top,b};
             const Vector2 aLow{a/3.2f,bottom(a)/1.4f},bLow{b/3.2f,bottom(b)/1.4f};
@@ -778,6 +815,7 @@ void theatreFountain(Batch& batch,Point center,float base,float radius) {
 
 struct ChunkIndex {
     std::vector<const Feature*> land,water,roads,buildings,props,baseLand,baseWater,baseRoads;
+    std::vector<const StreetSign*> signs;
 };
 struct ChunkMesh {
     std::array<Mesh,SurfaceCount> meshes{};
@@ -800,7 +838,7 @@ struct World::Data {
     int dentUniform{},extentUniform{},shadowsUniform{},lightUniform{},finishUniform{},groundUniform{},currentFinish=-1;
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
-    int cameraUniform{},waterUniform{},timeUniform{};
+    int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
     Passengers passengers;
@@ -811,6 +849,7 @@ struct World::Data {
     std::array<std::array<Mesh,CarParts>,std::size_t(VehicleKind::Count)> carShapes{};
     Texture2D stationName{},theatreName{};
     std::unordered_map<std::string,Texture2D> stopSigns;
+    std::unordered_map<std::string,Texture2D> placeSigns;
     Camera3D camera{};
     bool snapCamera=true;
     int cameraMode{};
@@ -830,6 +869,9 @@ struct World::Data {
         if(!customShaderValid(shader))
             throw std::runtime_error("Видеодрайвер не смог загрузить основной и резервный шейдеры города.");
         cameraUniform=GetShaderLocation(shader,"cameraPos");
+        headLampUniform=GetShaderLocation(shader,"headLamp");
+        lampDirectionUniform=GetShaderLocation(shader,"lampDirection");
+        rainUniform=GetShaderLocation(shader,"rainfall");
         gaitUniform=GetShaderLocation(shader,"gait");
         poseUniform=GetShaderLocation(shader,"busPose[0]");
         busSizeUniform=GetShaderLocation(shader,"busSize");
@@ -895,10 +937,10 @@ struct World::Data {
         for(std::size_t i=0;i<buses.size();i++) {
             const Bus& bus=buses[i];
             const std::array<float,2> fronts{bus.rearAxle,bus.rearAxle+bus.wheelbase};
-            skirts[i][0]=busSkirt(bus.cabLength(),bus.width,bus.height,fronts);
+            skirts[i][0]=busSkirt(bus.cabLength(),bus.width,bus.height,fronts,true);
             if(bus.articulated()) {
                 const std::array<float,1> tail{-bus.trailerLength()*.20f};
-                skirts[i][1]=busSkirt(bus.trailerLength(),bus.width,bus.height,tail);
+                skirts[i][1]=busSkirt(bus.trailerLength(),bus.width,bus.height,tail,false);
             }
         }
         Geometry sign;
@@ -925,6 +967,7 @@ struct World::Data {
         insert(map.localRoads,&ChunkIndex::roads);
         insert(map.buildings,&ChunkIndex::buildings,true);
         insert(map.props,&ChunkIndex::props);
+        for(const auto& sign:map.signs)index[tileKey(tile(sign.point.x),tile(sign.point.z))].signs.push_back(&sign);
         camera.fovy=58;camera.up={0,1,0};camera.projection=CAMERA_PERSPECTIVE;
     }
     ~Data() {
@@ -937,6 +980,7 @@ struct World::Data {
         UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);
         for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         for(const auto& [name,sign]:stopSigns)UnloadTexture(sign);
+        for(const auto& [name,sign]:placeSigns)UnloadTexture(sign);
         if(stationName.id)UnloadTexture(stationName);
         if(theatreName.id)UnloadTexture(theatreName);
         if(shadow.id)UnloadRenderTexture(shadow);
@@ -963,18 +1007,28 @@ struct World::Data {
         float bridge=std::lerp(height(a),height(b),ratio)+std::sin(pi*ratio)*4.2f;
         return std::max(height(p),bridge);
     }
-    float drivingY(Point p) const {
-        auto cell=index.find(tileKey(tile(p.x),tile(p.z)));
-        if(cell==index.end())return height(p)+.028f;
-        const Feature* bridge=nullptr;
-        float d=12;
+    float roadSupport(Point p,bool& onDeck) const {
+        const float groundLevel=height(p)+.028f;
+        onDeck=false;
+        const auto cell=index.find(tileKey(tile(p.x),tile(p.z)));
+        if(cell==index.end())return groundLevel;
+        float raised=groundLevel;
         const auto& roads=cell->second.roads.empty()?cell->second.baseRoads:cell->second.roads;
         for(const auto* road:roads) {
-            if(!road->detail||road->kind==6||!Bounds{road->bounds.left-12,road->bounds.top-12,road->bounds.right+12,road->bounds.bottom+12}.contains(p))continue;
-            float candidate=distanceToRoad(p,*road);
-            if(candidate<d){d=candidate;bridge=road;}
+            if(!road->detail||road->kind==6)continue;
+            const auto half=roadW[std::min(5,int(road->kind))]*.5f+(road->kind?1.52f:0.f);
+            if(!Bounds{road->bounds.left-half,road->bounds.top-half,road->bounds.right+half,road->bounds.bottom+half}.contains(p))continue;
+            const auto distance=distanceToRoad(p,*road);
+            if(distance>half)continue;
+            const float floor=deck(p,*road)+.130f+std::min(5,int(road->kind))*.004f;
+            if(floor>raised)raised=floor;
         }
-        return bridge?deck(p,*bridge)+.153f:height(p)+.028f;
+        onDeck=raised-groundLevel>.60f;
+        return raised;
+    }
+    float drivingY(Point p) const {
+        bool onDeck=false;
+        return roadSupport(p,onDeck);
     }
     // Hardscape of the station forecourt and the theatre square, in map metres.
     static constexpr std::array<Point,4> stationSquare{{{-1207,1998},{-1155,1928},{-1040,1998},{-1080,2061}}};
@@ -1022,7 +1076,7 @@ struct World::Data {
                 }
             });
             for(auto* crossing:cell->props) {
-                if(crossing->kind!=2)continue;
+                if(crossing->kind!=2&&crossing->kind!=3)continue;
                 const auto point=crossing->points.front();
                 float nearest=3.f,halfWidth=0;
                 Point axis{},center{};
@@ -1079,6 +1133,19 @@ struct World::Data {
         box(batch[Plain],{p.x,y+h-.12f,p.z+side*.54f},{.08f,.1f,1.21f},{127,134,128,255});
         box(batch[Plain],{p.x,y+h-.23f,p.z+side*1.08f},{.25f,.095f,.46f},{204,205,186,255});
     }
+    void streetFurniture(Batch& batch,Point p,int kind) const {
+        const float floor=height(p);
+        if(kind==4) {
+            box(batch[Brick],v3(p,floor+.46f),{1.72f,.08f,.48f},{153,100,68,255});
+            box(batch[Brick],{p.x,floor+.73f,p.z+.22f},{1.72f,.31f,.07f},{153,100,68,255});
+            for(float x:{-.57f,.57f})box(batch[Plain],{p.x+x,floor+.21f,p.z},{.10f,.42f,.42f},{54,62,64,255});
+        } else if(kind==5) {
+            box(batch[Plain],v3(p,floor+.38f),{.46f,.76f,.45f},{63,86,80,255});
+            box(batch[Plain],v3(p,floor+.78f),{.50f,.055f,.48f},{53,56,57,255});
+        } else {
+            for(float x:{-.62f,0.f,.62f})box(batch[Plain],{p.x+x,floor+.34f,p.z},{.08f,.68f,.44f},{120,131,136,255});
+        }
+    }
     void roadMesh(Batch& batch,const Feature& f,Bounds extent) const {
         if(f.points.size()<2||!f.bounds.touches({extent.left-14,extent.top-14,extent.right+14,extent.bottom+14}))return;
         const int kind=std::clamp(int(f.kind),0,6);
@@ -1091,7 +1158,8 @@ struct World::Data {
             Point direction=(next-previous)*(1/distance);
             for(float b=0;b<distance;b+=16) {
                 const auto a=previous+direction*b,c=previous+direction*std::min(distance,b+16);
-                if(!Bounds{std::min(a.x,c.x)-14,std::min(a.z,c.z)-14,std::max(a.x,c.x)+14,std::max(a.z,c.z)+14}.touches(extent))continue;
+                const Point center=(a+c)*.5f;
+                if(center.x<extent.left||center.x>=extent.right||center.z<extent.top||center.z>=extent.bottom)continue;
                 float floor=.085f+kind*.004f+(f.detail?.045f:0);
                 if(kind!=0&&kind!=6) {
                     for(float side:{-1.f,1.f})
@@ -1100,13 +1168,15 @@ struct World::Data {
                 const auto surfaceKind=kind==6?Gravel:kind==0?Concrete:Asphalt;
                 Color pavement=kind==0?Color{161,155,145,255}:kind==6?Color{161,154,147,255}:Color{102,105,109,255};
                 roadStrip(batch[surfaceKind],a,c,width,width,0,pavement,floor,f,9);
-                if(kind>2&&kind<6) {
-                    for(float side:{-1.f,1.f})
-                        roadStrip(batch[Plain],a,c,.053f,.053f,(width-.46f)*side,{188,189,170,255},floor+.017f,f,1);
+                if((kind>2||f.detail)&&kind>0&&kind<6) {
+                    for(float side:{-1.f,1.f}) {
+                        roadStrip(batch[Plain],a,c,.089f,.089f,(width-.46f)*side,{227,229,219,255},floor+.032f,f,1);
+                        if(f.detail)roadStrip(batch[Concrete],a,c,.097f,.097f,(width+1.40f)*side,{150,154,158,255},floor+.105f,f,4);
+                    }
                     for(float k=std::floor((pathAt+b)/11)*11-pathAt;k<b+16&&k<distance;k+=11) {
                         auto from=std::max(b,k),to=std::min({distance,b+16,k+3.1f});
                         if(to<=from)continue;
-                        roadStrip(batch[Plain],previous+direction*from,previous+direction*to,.068f,.068f,0,{218,214,192,255},floor+.021f,f,1);
+                        roadStrip(batch[Plain],previous+direction*from,previous+direction*to,.095f,.095f,0,{235,232,218,255},floor+.035f,f,1);
                     }
                 }
                 if(kind==6)for(float side:{-.73f,.73f})
@@ -1226,8 +1296,7 @@ struct World::Data {
             const auto& roads=c.roads.empty()?c.baseRoads:c.roads;
             for(const auto* road:roads) {
                 if(road->detail) {
-                    const auto center=midpoint(road->bounds);
-                    if(tile(center.x)==x&&tile(center.z)==z)roadMesh(batch,*road,road->bounds);
+                    roadMesh(batch,*road,b);
                 } else if(road->kind>=4&&road->kind<6) {
                     for(std::size_t i=1;i<road->points.size();++i) {
                         const auto a=road->points[i-1],next=road->points[i];
@@ -1247,6 +1316,7 @@ struct World::Data {
                 if(tile(p.x)!=x||tile(p.z)!=z)continue;
                 if(prop->kind==0)tree(batch,p,std::clamp(prop->height,3.0f,24.0f),seed(p));
                 else if(prop->kind==1)streetLamp(batch,p,prop->height);
+                else if(prop->kind>=4)streetFurniture(batch,p,prop->kind);
             }
             int plants=0;
             auto hash=seed(midpoint(b));
@@ -1352,9 +1422,26 @@ struct World::Data {
         object(shadowPlane,Plain,v3(center,floor+.045f),{width,1,length},{255,255,255,static_cast<unsigned char>(std::clamp(int(217*intensity),0,255))},yaw);
         diffuse.texture=old;
     }
+    void smoke(Point origin,float floor,float damage,Point velocity) {
+        if(damage<.53f)return;
+        auto& diffuse=surface[Plain].maps[MATERIAL_MAP_DIFFUSE];
+        const auto old=diffuse.texture;
+        diffuse.texture=contactShadow;
+        for(int i=10;i>=0;--i) {
+            const float age=std::fmod(frameTime*.64f+i/11.f,1.f);
+            const Point drift=(Point{.65f,.24f}-velocity*.23f)*age;
+            const Point at=origin+drift+Point{std::sin(age*8+i),std::cos(age*6+i)}*(age*.39f);
+            const float size=.36f+age*1.45f;
+            const auto opacity=static_cast<unsigned char>((1.f-age)*std::min(235.f,(damage-.4f)*390.f));
+            const float yaw=std::atan2(camera.position.x-at.x,camera.position.z-at.z);
+            object(signBoard,Plain,v3(at,floor+age*2.8f),{size,size,1},
+                   {232,238,244,opacity},yaw);
+        }
+        diffuse.texture=old;
+    }
     void vehicle(const Vehicle& traffic) {
         const auto& spec=vehicleSpec(traffic.kind);
-        const float y=drivingY(traffic.position);
+        const float y=traffic.road?height(traffic.position)+.028f:drivingY(traffic.position);
         groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
         const auto& parts=carShapes[std::size_t(traffic.kind)];
         const float tip=traffic.roll;
@@ -1377,6 +1464,8 @@ struct World::Data {
             auto lamp=traffic.position-forward*(spec.length*.5f+.027f)+right*(side*spec.width*.37f);
             block(v3(lamp,y+.696f),{.16f,.068f,.067f},{252,54,30,255},Plain,traffic.yaw);
         }
+        smoke(traffic.position+forward*(spec.length*.33f),y+spec.height*.59f,traffic.damage,
+              traffic.detached?traffic.momentum:forward*traffic.speed);
         if(traffic.patrol()&&!traffic.detached)for(int i=0;i<2;i++) {
             const bool pulse=int(frameTime*8)%2==i;
             const Color tint=i==0?(pulse?Color{60,179,255,255}:Color{31,64,127,255}):
@@ -1426,14 +1515,55 @@ struct World::Data {
         stopSigns.emplace(stop.name,stopTexture);
         return stopTexture;
     }
-    void pedestrian(Point point,float yaw,int style,float step) {
-        const float floor=height(point)+.095f;
+    Texture2D placeSign(const std::string& name,Font font) {
+        if(auto sign=placeSigns.find(name);sign!=placeSigns.end())return sign->second;
+        if(placeSigns.size()>=180) {
+            for(const auto& [label,texture]:placeSigns)UnloadTexture(texture);
+            placeSigns.clear();
+        }
+        auto board=GenImageColor(384,80,{234,229,216,255});
+        ImageDrawRectangle(&board,0,0,384,4,{69,82,87,255});
+        ImageDrawRectangle(&board,0,75,384,5,{69,82,87,255});
+        const auto textWidth=MeasureTextEx(font,name.c_str(),38,0).x;
+        const float size=std::min(38.f,38.f*351.f/std::max(textWidth,1.0f));
+        const float width=MeasureTextEx(font,name.c_str(),size,0).x;
+        ImageDrawTextEx(&board,font,name.c_str(),{(384-width)*.5f,(80-size)*.49f},size,0,{39,54,63,255});
+        auto texture=LoadTextureFromImage(board);
+        UnloadImage(board);
+        GenTextureMipmaps(&texture);
+        SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
+        placeSigns.emplace(name,texture);
+        return texture;
+    }
+    void streetSigns(Point player,Font font) {
+        constexpr float range=100.f;
+        auto& texture=surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture;
+        const auto original=texture;
+        for(int x=tile(player.x-range);x<=tile(player.x+range);++x)
+            for(int z=tile(player.z-range);z<=tile(player.z+range);++z) {
+                const auto cell=index.find(tileKey(x,z));
+                if(cell==index.end())continue;
+                for(const auto* sign:cell->second.signs) {
+                    if(length(sign->point-player)>range)continue;
+                    const float floor=height(sign->point);
+                    const float width=std::clamp(float(sign->name.size())*.087f,1.6f,4.2f);
+                    texture=original;
+                    if(!sign->mounted)block(v3(sign->point,floor+sign->height*.5f),{.10f,sign->height,.10f},{77,82,85,255});
+                    texture=placeSign(sign->name,font);
+                    object(signBoard,Plain,v3(sign->point,floor+sign->height),
+                           {width,.54f,1},WHITE,sign->yaw);
+                }
+            }
+        texture=original;
+    }
+    void pedestrian(Point point,float yaw,int style,float step,float lift=0.f,float tilt=0.f) {
+        const float floor=height(point)+.095f+lift;
         const float scale=.96f+random(style+128)*.09f;
         const float idle=std::sin(frameTime*1.3f+style)*.035f;
         const float stride=step==0?0:std::sin(step);
         groundShadow(point,floor,.74f,1.08f,yaw,.86f);
         finish(Plain);
-        const auto rotation=MatrixRotateY(yaw+idle);
+        const auto rotation=MatrixMultiply(MatrixRotateX(tilt),MatrixRotateY(yaw+idle));
         const auto translation=MatrixTranslate(point.x,floor+.018f*std::abs(stride),point.z);
         const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
         const Vector2 gait{float(style%10+1),stride},rest{};
@@ -1490,34 +1620,73 @@ struct World::Data {
         object(signBoard,Plain,p(-.82f,2.71f,0),{3.9f,.61f,1},WHITE,yaw+pi*.5f);
         surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=original;
         if(&s!=&trip.stop()||length(s.road-trip.position)>=105.f)return;
-        const int total=std::min(10,trip.queued());
-        const int count=trip.ready?0:trip.exchanging?std::min(total,int(std::ceil(total*float(trip.remainingOn)/std::max(1,trip.totalOn)))):total;
-        for(int i=0;i<count;i++) {
-            const bool walking=trip.exchanging&&trip.remainingOff==0&&i==count-1;
-            const float stride=walking?std::clamp((.40f-trip.exchangeTimer)*2.5f,0.f,1.f):0.f;
-            const float z=-3.96f+i*.94f+random(i+120)*.22f;
-            const float x=-1.29f+random(i+31)*1.04f;
-            const auto waiting=platform+r*x+forward*z;
-            const Point busForward{std::sin(trip.yaw),std::cos(trip.yaw)};
-            const auto door=trip.position+busForward*(trip.bus.cabLength()*.5f-1.06f)
-                            +rightOf(busForward)*(trip.bus.width*.5f+.18f);
-            const auto approach=door-waiting;
-            const float facing=walking?std::atan2(approach.x,approach.z):yaw+1.57f+(random(i+39)-.5f)*1.12f;
-            pedestrian(waiting+approach*stride,facing,i+trip.index*11,walking?frameTime*9:0);
-        }
-        if(trip.exchanging&&trip.totalOff>trip.remainingOff) {
-            for(int i=0;i<std::min(3,trip.totalOff-trip.remainingOff);i++) {
-                const float remaining=std::clamp(trip.exchangeTimer*2.9f,0.f,1.f);
-                const auto p0=platform-r*(2.5f+remaining*1.35f-i*.5f)+forward*(3.25f+i*1.16f);
-                pedestrian(p0,yaw-1.6f,trip.index*19+i+4,frameTime*9+i);
+        if(!trip.exchanging&&!trip.ready)
+            for(int i=0;i<trip.queued();++i) {
+                const bool walking=trip.approachRemaining(i)>0.f;
+                pedestrian(trip.waitingRider(i),yaw+(walking?(i%2==0?pi:0.f):1.57f),
+                           i+trip.index*11,walking?frameTime*9.f:0.f);
             }
-        }
         for(float side:{-1.f,1.f})for(float along:{-3.8f,3.8f}){
             Point q=s.road+r*1.75f+forward*along+r*side*1.65f;
             block(v3(q,drivingY(q)+.01f),{.10f,.022f,1.18f},{203,230,102,255},Plain,yaw);
         }
     }
 
+    void walkingRiders(const Trip& trip) {
+        for(const auto& rider:trip.riders) {
+            const float age=trip.elapsed-rider.start;
+            Point from,to;
+            float fraction=0, lift=0;
+            if(rider.leaving) {
+                if(age<0)continue;
+                if(age<.75f) {
+                    from=rider.inside;to=rider.door;
+                    fraction=age/.75f;lift=.47f*(1.f-fraction*.48f);
+                } else {
+                    const float walkTime=length(rider.shelter-rider.door)/1.8f;
+                    if(age<.75f+walkTime) {
+                        from=rider.door;to=rider.shelter;fraction=(age-.75f)/std::max(.1f,walkTime);
+                        lift=.24f*(1.f-fraction);
+                    } else {
+                        from=rider.shelter;to=rider.street;
+                        fraction=std::clamp((age-.75f-walkTime)*1.5f/std::max(.1f,length(to-from)),0.f,1.f);
+                    }
+                }
+            } else {
+                const float walkTime=rider.duration-.65f;
+                if(age<walkTime) {
+                    from=rider.shelter;to=rider.door;fraction=std::clamp(age/walkTime,0.f,1.f);
+                } else {
+                    from=rider.door;to=rider.inside;fraction=std::clamp((age-walkTime)/.65f,0.f,1.f);
+                    lift=.47f*fraction;
+                }
+            }
+            const auto direction=to-from;
+            pedestrian(from+direction*fraction,std::atan2(direction.x,direction.z),rider.style,
+                       age>0&&fraction<1?frameTime*9:0,lift);
+        }
+    }
+    void signal(const Crossing& crossing,float time) {
+        if(!crossing.controlled)return;
+        const auto across=rightOf(crossing.along);
+        const float yaw=std::atan2(crossing.along.x,crossing.along.z);
+        const bool red=crossing.red(time),walk=crossing.walk(time);
+        for(float side:{-1.f,1.f}) {
+            const auto pole=crossing.center+across*(crossing.halfWidth+.68f)*side+crossing.along*2.35f*side;
+            const float floor=height(pole);
+            constexpr Color dark{42,48,50,255};
+            block(v3(pole,floor+1.86f),{.10f,3.72f,.10f},{111,116,117,255},Plain,yaw);
+            block(v3(pole,floor+3.46f),{.34f,.78f,.21f},dark,Plain,yaw);
+            const auto face=pole+crossing.along*.121f*side;
+            block(v3(face,floor+3.72f),{.19f,.17f,.035f},red?Color{252,49,35,255}:Color{82,38,33,255},Plain,yaw);
+            block(v3(face,floor+3.48f),{.19f,.17f,.035f},{100,77,32,255},Plain,yaw);
+            block(v3(face,floor+3.24f),{.19f,.17f,.035f},red?Color{36,69,51,255}:Color{62,248,134,255},Plain,yaw);
+            const auto pedestrianFace=pole+across*(-.12f*side);
+            block(v3(pole,floor+2.25f),{.22f,.43f,.27f},dark,Plain,yaw);
+            block(v3(pedestrianFace,floor+2.35f),{.033f,.13f,.16f},walk?Color{80,39,34,255}:Color{255,54,38,255},Plain,yaw);
+            block(v3(pedestrianFace,floor+2.15f),{.033f,.13f,.16f},walk?Color{65,255,124,255}:Color{35,70,53,255},Plain,yaw);
+        }
+    }
     void busSegment(const Trip& trip,Point position,float yaw,float floor,float slope,float length,
                     std::span<const float> axles,Mesh skirt,bool cab,bool tail) {
         const Point f{std::sin(yaw),std::cos(yaw)},r=rightOf(f);
@@ -1528,7 +1697,17 @@ struct World::Data {
         const float pitch=std::atan(slope);
         const float sine=std::sin(pitch),cosine=std::cos(pitch);
         const auto tilt=MatrixRotateX(-pitch);
+        const auto& dents=cab?trip.dents:trip.tailDents;
         auto at=[&](float x,float height,float z) {
+            const float side=std::abs(x)/half, end=std::abs(z)/nose;
+            if(side>.78f) {
+                const float damage=dents[x>0?1:0];
+                x-=std::copysign(damage*(.12f+.07f*std::cos(z*2.4f+height*4.f)),x);
+            }
+            if(end>.87f) {
+                const float damage=dents[z>0?2:3];
+                z-=std::copysign(damage*(.25f+.09f*std::sin(x*4.2f+height*2.8f)),z);
+            }
             return v3(position+r*x+f*(z*cosine-height*sine),floor+height*cosine+z*sine);
         };
         auto part=[&](float x,float height,float z,Vector3 size,Color color,Surface mat=Plain,float rotation=0) {
@@ -1537,10 +1716,24 @@ struct World::Data {
         auto round=[&](float y,float z,float w,float height,float depth,Color color,Surface mat) {
             object(roundCube,mat,at(0,y,z),{w,height,depth},color,yaw,tilt);
         };
+        auto wallBand=[&](float y,float width,float height,float depth,Color color,Surface mat) {
+            if(!cab){round(y,0,width,height,depth,color,mat);return;}
+            const float door=frontDoorCenter(length), opening=frontDoorWidth(length)*.5f;
+            const float rear=-depth*.5f,front=depth*.5f;
+            const float left=door-opening,right=door+opening;
+            part(0,y,(rear+left)*.5f,{width,height,left-rear},color,mat);
+            part(0,y,(front+right)*.5f,{width,height,front-right},color,mat);
+            part(-width*.33f,y,door,{width*.34f,height,opening*2.f},color,mat);
+        };
+        const Vector2 extents{half,nose},rigid{};
+        const Vector4 crush{dents[1],dents[0],dents[2],dents[3]};
+        SetShaderValue(shader,extentUniform,&extents,SHADER_UNIFORM_VEC2);
+        SetShaderValue(shader,dentUniform,&crush,SHADER_UNIFORM_VEC4);
         object(skirt,metal,at(0,0,0),{1.f,1.f,1.f},paint,yaw,tilt);
-        round(.74f,0,trip.bus.width-.65f,.59f,length-.14f,frame,Plain);
-        round(h*.548f,0,trip.bus.width-.095f,.27f,length-.11f,accent,PaintIvory);
-        round(h*.751f,0,trip.bus.width-.11f,h*.39f,length-.13f,frame,PaintIvory);
+        SetShaderValue(shader,extentUniform,&rigid,SHADER_UNIFORM_VEC2);
+        wallBand(.74f,trip.bus.width-.65f,.59f,length-.14f,frame,Plain);
+        wallBand(h*.548f,trip.bus.width-.095f,.27f,length-.11f,accent,PaintIvory);
+        wallBand(h*.751f,trip.bus.width-.11f,h*.39f,length-.13f,frame,PaintIvory);
         round(h*.966f,0,trip.bus.width-.071f,.235f,length-.14f,roof,PaintIvory);
         round(h+.099f,-length*.10f,trip.bus.width*.61f,.21f,length*.39f,roof,PaintIvory);
         for(float z:{-1.f,1.f}){
@@ -1549,11 +1742,21 @@ struct World::Data {
         }
         for(int i=0;i<6;i++)part(0,h+.209f,-length*.19f+i*.145f,{1.14f,.011f,.027f},frame);
         if(cab) {
+            constexpr float bumperBase=.435f;
+            const float faceTop=h*.974f;
+            round((faceTop+bumperBase)*.5f,nose-.151f,trip.bus.width-.032f,
+                  faceTop-bumperBase,.145f,paint,metal);
             part(0,h*.75f,nose-.052f,{trip.bus.width*.852f,h*.336f,.045f},glass,Glass);
             part(0,h*.904f,nose-.018f,{1.85f,.23f,.037f},{39,46,48,255});
             round(.53f,nose-.02f,trip.bus.width-.13f,.19f,.113f,frame,PaintIvory);
             part(0,.927f,nose-.014f,{trip.bus.width-.12f,.46f,.13f},paint,metal);
             part(0,.923f,nose+.075f,{.42f,.11f,.039f},{215,217,197,255});
+            const float door=frontDoorCenter(length),doorWidth=frontDoorWidth(length);
+            part(half*.56f,.40f,door,{half*.89f,.13f,doorWidth},frame);
+            part(half*.49f,h*.81f,door,{.15f,h*.046f,doorWidth*.9f},{233,220,181,255});
+            part(-half*.41f,.84f,door,{half*.64f,.24f,doorWidth*.62f},frame);
+            for(float edge:{-1.f,1.f})part(half-.018f,h*.547f,door+edge*doorWidth*.50f,
+                                             {.11f,h*.803f,.059f},frame);
         }
         if(tail) {
             // The skirt has open ends. One solid rear panel closes the seams
@@ -1581,7 +1784,7 @@ struct World::Data {
         }
         for(const float side:{-1.f,1.f}) {
             if(cab) {
-                part(side*(half-.218f),.964f,nose+.01f,{.37f,.169f,.089f},{244,229,191,255});
+                part(side*(half-.218f),.964f,nose+.01f,{.37f,.169f,.089f},trip.headlights?Color{255,245,208,255}:Color{159,170,175,255});
                 part(side*(half+.08f),h*.839f,nose-.468f,{.23f,.067f,.105f},frame);
                 part(side*(half+.218f),h*.80f,nose-.45f,{.164f,.335f,.155f},frame);
                 part(side*(half+.219f),h*.799f,nose-.35f,{.137f,.281f,.039f},{167,177,183,255},Glass);
@@ -1599,11 +1802,14 @@ struct World::Data {
                     part(side*(half-.019f),h*.745f,z,{.043f,h*.313f,spacing-.132f},glass,Glass);
                     part(side*(half+.007f),h*.81f,z,{.014f,.039f,spacing-.228f},frame);
                 } else {
-                    part(half-.006f,h*.533f,z,{.038f,h*.59f,spacing-.151f},frame);
+                    const bool boarding=cab&&i==bays-1;
+                    if(!boarding)part(half-.006f,h*.533f,z,{.038f,h*.59f,spacing-.151f},frame);
                     for(float wing:{-1.f,1.f}) {
-                        const float angle=wing*trip.doorAnimation*1.12f,w=(spacing-.15f)*.49f;
-                        const float leaf=z+wing*w-wing*std::cos(angle)*w*.5f,x=half+std::abs(std::sin(angle))*w*.44f;
-                        part(x,h*.548f,leaf,{.063f,h*.563f,w},glass,Glass,-angle);
+                        const float angle=boarding?wing*trip.doorAnimation*1.49f:0.f;
+                        const float w=(spacing-.15f)*.49f;
+                        const float leaf=z+wing*w-wing*std::cos(angle)*w*.5f,x=half+std::abs(std::sin(angle))*w*.50f;
+                        part(x,h*.646f,leaf,{.063f,h*.367f,w},glass,Glass,-angle);
+                        part(x,h*.305f,leaf,{.064f,h*.31f,w},paint,metal,-angle);
                         part(x+.032f,h*.40f,leaf,{.029f,.065f,w},accent,Plain,-angle);
                     }
                 }
@@ -1647,16 +1853,25 @@ struct World::Data {
                      mark%3==0?Color{134,141,148,255}:shift(frame,.64f),Plain);
             }
         }
-        groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
+        if(!trip.falling)groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
+        if(tail)smoke(position-f*(nose*.72f),floor+h*.62f,trip.damage,f*trip.signedSpeed());
     }
     void bus(const Trip& trip) {
         const auto id=std::size_t(&trip.bus-buses.data());
         const auto& bus=trip.bus;
         const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
         const std::array<float,2> front{bus.rearAxle,bus.rearAxle+bus.wheelbase};
-        const float rearRoad=drivingY(trip.position+forward*front[0]);
-        const float frontRoad=drivingY(trip.position+forward*front[1]);
-        const float frontSlope=(frontRoad-rearRoad)/bus.wheelbase;
+        const float center=trip.heightKnown?trip.height:drivingY(trip.position);
+        auto roadAt=[&](Point point) {
+            if(trip.falling)return center;
+            float contact=drivingY(point);
+            if(trip.heightKnown&&!trip.elevated&&contact>center+1.f)contact=height(point)+.028f;
+            return std::clamp(contact,center-.48f,center+.48f);
+        };
+        const float rearRoad=roadAt(trip.position+forward*front[0]);
+        const float frontRoad=roadAt(trip.position+forward*front[1]);
+        const float fallPitch=trip.falling?std::clamp(trip.verticalSpeed*.037f,-.46f,0.f)*(trip.reverse?-1.f:1.f):0.f;
+        const float frontSlope=(frontRoad-rearRoad)/bus.wheelbase+fallPitch;
         const float floor=rearRoad-front[0]*frontSlope;
         busSegment(trip,trip.position,trip.yaw,floor,frontSlope,bus.cabLength(),front,skirts[id][0],true,!bus.articulated());
         if(!bus.articulated())return;
@@ -1666,7 +1881,7 @@ struct World::Data {
         const std::array<float,1> axle{-bus.trailerLength()*.20f};
         const float hitchOffset=bus.trailerLength()*.5f+.36f;
         const float hitchHeight=floor-(bus.cabLength()*.5f+.41f)*frontSlope;
-        const float trailerRoad=drivingY(tail+tailForward*axle[0]);
+        const float trailerRoad=roadAt(tail+tailForward*axle[0]);
         // The trailer has one axle. Its other support is the front section's hitch.
         const float tailSlope=(hitchHeight-trailerRoad)/(hitchOffset-axle[0]);
         const float tailFloor=trailerRoad-axle[0]*tailSlope;
@@ -1709,7 +1924,44 @@ void World::look(Vector2 movement,float zoom) {
     if(!d.cameraMode)d.orbitDistance=std::clamp(d.orbitDistance-zoom*1.35f,8.f,27.f);
 }
 float World::viewHeading(float busYaw) const {return busYaw+data->viewYaw;}
-void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality) {
+float World::viewElevation() const {
+    return cockpit()?data->viewPitch:-std::clamp(.244f-data->viewPitch,.065f,1.22f);
+}
+float World::surfaceHeight(Point p,bool allowDeck) const {
+    return allowDeck?data->drivingY(p):data->height(p)+.028f;
+}
+void World::followRoadHeight(Trip& trip,float dt) const {
+    bool deck=false;
+    const float ground=data->height(trip.position)+.028f;
+    const float support=data->roadSupport(trip.position,deck);
+    if(!trip.heightKnown) {
+        trip.height=support;trip.heightKnown=true;trip.elevated=deck;
+        return;
+    }
+    if(!trip.falling && trip.height>support+.63f) {
+        trip.falling=true;
+        trip.elevated=false;
+    }
+    // A fallen bus can pass below the bridge. Only an approach at deck level reattaches it.
+    const bool canReachDeck=deck&&trip.height>=support-.48f;
+    if(trip.falling) {
+        const float landing=canReachDeck?support:ground;
+        trip.verticalSpeed-=9.81f*dt;
+        trip.height+=trip.verticalSpeed*dt;
+        if(trip.height<=landing) {
+            trip.damage=std::min(1.f,trip.damage+std::max(0.f,-trip.verticalSpeed-1.f)*.066f);
+            trip.shake=std::min(1.f,-trip.verticalSpeed*.08f);
+            trip.speed*=.46f;
+            trip.height=landing;trip.verticalSpeed=0;
+            trip.falling=false;trip.elevated=canReachDeck;
+        }
+    } else {
+        trip.height=canReachDeck||!deck?support:ground;
+        trip.elevated=canReachDeck;
+    }
+}
+
+void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain) {
     auto& d=*data;
     d.frameTime+=dt;
     d.cachedTire=std::remainder(d.cachedTire+trip.signedSpeed()*dt/.461f,2*pi);
@@ -1726,7 +1978,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
     SetShaderValueMatrix(d.shader,d.lightUniform,d.lightProjection);
 
-    const float road=d.drivingY(p);
+    const float road=trip.heightKnown?trip.height:d.drivingY(p);
     if(d.snapCamera)d.driveHeight=road;
     else d.driveHeight=std::lerp(d.driveHeight,road,1-std::exp(-dt*12.0f));
     Vector3 eye{},look{};
@@ -1751,6 +2003,11 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     d.snapCamera=false;
     SetShaderValue(d.shader,d.cameraUniform,&d.camera.position,SHADER_UNIFORM_VEC3);
     SetShaderValue(d.shader,d.timeUniform,&d.frameTime,SHADER_UNIFORM_FLOAT);
+    const auto nose=p+forward*(trip.bus.cabLength()*.48f);
+    const Vector4 lamp{nose.x,road+.95f,nose.z,trip.headlights?1.f:0.f};
+    SetShaderValue(d.shader,d.headLampUniform,&lamp,SHADER_UNIFORM_VEC4);
+    SetShaderValue(d.shader,d.lampDirectionUniform,&forward,SHADER_UNIFORM_VEC2);
+    SetShaderValue(d.shader,d.rainUniform,&rain,SHADER_UNIFORM_FLOAT);
 
     const auto tail=trip.trailerPosition();
     const Vector4 poses[]={{p.x,p.z,forward.x,forward.z},
@@ -1790,6 +2047,14 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))d.vehicle(car);
     d.landmarkNames(p,signFont);
+    d.streetSigns(p,signFont);
+    for(const auto& crossing:traffic.crossings())
+        if(length(crossing.center-p)<125.f)d.signal(crossing,trip.elapsed);
+    for(const auto& person:traffic.people())
+        if(length(person.position-p)<105.f)
+            d.pedestrian(person.position,person.yaw,int(person.style),person.step,0.f,
+                         std::min(1.55f,person.down*6.f));
+    d.walkingRiders(trip);
     for(const auto& stop:trip.route.stops) {
         if(length(stop.road-p)<270.f)d.canopy(trip,stop,signFont);
     }

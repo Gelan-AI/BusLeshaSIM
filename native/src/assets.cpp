@@ -17,7 +17,7 @@ Assets::Assets(std::filesystem::path fallback):directory(std::move(fallback)) {
         return std::size_t(value);
     };
     auto count=readLength();
-    if(count>200)throw std::runtime_error("Invalid built-in asset count.");
+    if(count>512)throw std::runtime_error("Invalid built-in asset count.");
     for(std::size_t i=0;i<count;i++) {
         const auto n=readLength(),size=readLength();
         if(n>128||offset+n+size>payload.size())throw std::runtime_error("Invalid built-in asset entry.");

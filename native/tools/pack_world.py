@@ -1,5 +1,5 @@
 """Combine the OSM map, official stop coordinates and Terrarium height tiles."""
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
@@ -70,7 +70,18 @@ def number(raw, default):
 
 
 def buildings(detailed, files):
-    areas, real, extras = [], {}, {}
+    areas, real, extras, names = [], {}, {}, {}
+    def add_name(key, tags, point):
+        name = tags.get('name:ru', tags.get('name', '')).strip()
+        if not name or len(name) > 85:
+            return
+        amenity = tags.get('amenity')
+        if ('shop' in tags or amenity in {'cafe', 'restaurant', 'school', 'kindergarten',
+            'hospital', 'pharmacy', 'library', 'bank', 'post_office', 'community_centre', 'marketplace'}
+            or tags.get('tourism') in {'museum', 'hotel', 'gallery'}
+            or tags.get('building') in {'office', 'retail', 'commercial', 'supermarket'}):
+            names[key] = (name, point)
+
     for path in files:
         root = ET.parse(path).getroot()
         box = root.find('bounds')
@@ -80,16 +91,29 @@ def buildings(detailed, files):
         b = world(float(box.get('maxlon')), float(box.get('minlat')))
         areas.append([*a, *b])
         nodes = {}
+        signals = []
+        crossings = []
         for node in root.iter('node'):
             point = world(float(node.get('lon')), float(node.get('lat')))
-            nodes[node.get('id')] = point
+            node_id = node.get('id')
+            nodes[node_id] = point
             tags = {t.get('k'): t.get('v') for t in node.iter('tag')}
+            add_name(('node', node_id), tags, point)
             if tags.get('natural') == 'tree':
-                extras[node.get('id')] = (0, 0, number(tags.get('height'), 8), [point])
+                extras[node_id] = (0, 0, number(tags.get('height'), 8), [point])
             if tags.get('highway') == 'street_lamp':
-                extras[node.get('id')] = (1, 0, 8, [point])
+                extras[node_id] = (1, 0, 8, [point])
+            if tags.get('highway') == 'traffic_signals':
+                signals.append(point)
             if tags.get('highway') == 'crossing' and tags.get('crossing') != 'unmarked':
-                extras[node.get('id')] = (2, 0, 0, [point])
+                controlled = tags.get('crossing:signals') == 'yes' or tags.get('crossing') == 'traffic_signals'
+                crossings.append((node_id, point, controlled))
+            furniture = {'bench': 4, 'waste_basket': 5, 'bicycle_parking': 6, 'telephone': 7}
+            if tags.get('amenity') in furniture:
+                extras[node_id] = (furniture[tags['amenity']], 0, 0, [point])
+        for node_id, point, controlled in crossings:
+            signaled = controlled or any(math.dist(point, signal) < 14 for signal in signals)
+            extras[node_id] = (3 if signaled else 2, 0, 0, [point])
         for way in root.iter('way'):
             tags = {t.get('k'): t.get('v') for t in way.iter('tag')}
             category = tags.get('building')
@@ -100,6 +124,7 @@ def buildings(detailed, files):
             pts = [nodes.get(p.get('ref')) for p in way.iter('nd')]
             if len(pts) < 4 or any(p is None for p in pts) or pts[0] != pts[-1]:
                 continue
+            add_name(('way', way.get('id')), tags, center(pts))
             name = tags.get('name', '')
             x0,z0,x1,z1 = bounds(pts)
             area = (x1-x0)*(z1-z0)
@@ -129,7 +154,78 @@ def buildings(detailed, files):
         x, z = center(pts)
         if not any(a <= x <= b and c <= z <= d for a,c,b,d in areas):
             result.append((0, 0, 0, pts))
-    return result, list(extras.values())
+    return result, list(extras.values()), list(names.values())
+
+
+def street_signs(names, buildings, roads):
+    """Orient named places toward the closest street and move them out to the facade."""
+    cell = 64
+    road_cells, building_cells = defaultdict(list), defaultdict(list)
+
+    def cells(x0, z0, x1, z1):
+        for x in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+            for z in range(math.floor(z0 / cell), math.floor(z1 / cell) + 1):
+                yield x, z
+
+    for kind, bridge, _, path in roads:
+        if not 1 <= kind <= 5 or bridge:
+            continue
+        for a, b in zip(path, path[1:]):
+            for key in cells(*bounds([a, b])):
+                road_cells[key].append((a, b))
+    for _, _, _, polygon in buildings:
+        area = bounds(polygon)
+        item = (area, polygon)
+        for key in cells(*area):
+            building_cells[key].append(item)
+
+    def road_point(x, z):
+        near, point = 55**2, None
+        for key in cells(x-55, z-55, x+55, z+55):
+            for (ax, az), (bx, bz) in road_cells.get(key, ()):
+                dx, dz = bx-ax, bz-az
+                t = max(0, min(1, ((x-ax)*dx+(z-az)*dz)/max(.001, dx*dx+dz*dz)))
+                px, pz = ax+t*dx, az+t*dz
+                distance = (px-x)**2+(pz-z)**2
+                if 3**2 < distance < near:
+                    near, point = distance, (px, pz)
+        return point
+
+    def facade(x, z, dx, dz):
+        for (x0, z0, x1, z1), polygon in building_cells.get((math.floor(x/cell), math.floor(z/cell)), ()):
+            if not (x0 <= x <= x1 and z0 <= z <= z1):
+                continue
+            ahead, behind = [], []
+            for (ax, az), (bx, bz) in zip(polygon, polygon[1:]):
+                ex, ez = bx-ax, bz-az
+                det = dx*ez-dz*ex
+                if abs(det) < .00001:
+                    continue
+                edge = ((ax-x)*dz-(az-z)*dx)/det
+                if 0 <= edge < 1:
+                    distance = ((ax-x)*ez-(az-z)*ex)/det
+                    (ahead if distance > 0 else behind).append(distance)
+            if len(ahead) % 2 and behind:
+                return min(ahead)+.18
+        return 0
+
+    signs, seen, per_cell = [], set(), Counter()
+    for name, (x, z) in names:
+        target = road_point(x, z)
+        if target is None:
+            continue
+        distance = math.dist((x, z), target)
+        dx, dz = (target[0]-x)/distance, (target[1]-z)/distance
+        depth = facade(x, z, dx, dz)
+        px, pz = x+dx*depth, z+dz*depth
+        identity = (name, round(px/11), round(pz/11))
+        key = (round(px/8), round(pz/8))
+        if identity in seen or per_cell[key] >= 2:
+            continue
+        signs.append((name, px, pz, math.atan2(dx, dz), 2.45+.53*per_cell[key], bool(depth)))
+        seen.add(identity)
+        per_cell[key] += 1
+    return signs
 
 
 class Writer:
@@ -162,13 +258,13 @@ def main():
     overview, detail, routes = map(load, ['overview','world','routes'])
     out.parent.mkdir(parents=True, exist_ok=True)
     w = Writer(out)
-    w.file.write(b'NKZMAP03')
+    w.file.write(b'NKZMAP04')
     w.values('iiiii', *GRID)
     data = terrain(read_images(inputs / 'height'))
     w.values(str(len(data))+'h', *data)
     shape = lambda raw: [(k, 0, 0, pts) for k, _, pts in raw]
     road = lambda raw: [(k, b, 0, pts) for k, b, _, pts in raw]
-    exact, props = buildings(detail['buildings'], sorted((inputs / 'osm').glob('*.osm')))
+    exact, props, named_places = buildings(detail['buildings'], sorted((inputs / 'osm').glob('*.osm')))
     for features in [shape(overview['land']), shape(overview['water']), road(overview['roads']),
                      shape(detail['land']), shape(detail['water']), road(detail['roads']), exact, props]:
         w.layer(features)
@@ -193,9 +289,15 @@ def main():
         for at, name in route['streets']:
             w.values('f', at)
             w.text(name)
+    signs = street_signs(named_places, exact, detail['roads'] + overview['roads'])
+    w.values('I', len(signs))
+    for name, x, z, yaw, height, mounted in signs:
+        w.text(name)
+        w.values('ffffB', x, z, yaw, height, mounted)
     w.file.close()
     print(f'{out}: {out.stat().st_size:,} bytes')
     print(f'{len(exact)} buildings, {sum(b[2]>0 for b in exact)} surveyed heights, {len(props)} OSM props')
+    print(f'{len(signs)} named places, {sum(kind==3 for kind, *_ in props)} mapped signalized crossing nodes')
     print(f'Terrain {min(data)/4:.1f}–{max(data)/4:.1f} m, {GRID[2]} m grid')
     print(Counter(b[0] for b in exact))
 

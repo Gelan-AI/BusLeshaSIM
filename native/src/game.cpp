@@ -66,7 +66,8 @@ public:
 Map::Map(std::span<const unsigned char> bytes) {
     Reader in(bytes);
     char signature[8];in.bytes(signature,8);
-    if(std::memcmp(signature,"NKZMAP03",8)!=0)throw std::runtime_error("Unsupported map data.");
+    const bool hasSigns=std::memcmp(signature,"NKZMAP04",8)==0;
+    if(!hasSigns&&std::memcmp(signature,"NKZMAP03",8)!=0)throw std::runtime_error("Unsupported map data.");
     terrain.x=in.get<int>();terrain.z=in.get<int>();terrain.step=in.get<int>();
     terrain.width=in.get<int>();terrain.height=in.get<int>();
     if(terrain.step<1||terrain.width<2||terrain.height<2||terrain.width>2000||terrain.height>2000)
@@ -92,6 +93,10 @@ Map::Map(std::span<const unsigned char> bytes) {
         if(r.stops.size()<2||r.shape.size()<2)throw std::runtime_error("Incomplete route data.");
     }
     if(routes.empty())throw std::runtime_error("No routes in the map.");
+    if(hasSigns) {
+        signs.resize(in.count(12000));
+        for(auto& sign:signs)sign={in.text(),in.point(),in.get<float>(),in.get<float>(),in.get<std::uint8_t>()!=0};
+    }
 }
 
 float Terrain::at(Point p) const {
@@ -137,19 +142,22 @@ std::string Route::street(float at) const {
 }
 
 const std::array<Bus,8> buses{{
-    {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,2.50f,2.88f,5.96f,-2.36f,0,68,1.55f,12800,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
-    {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,2.50f,3.05f,5.82f,-2.35f,0,74,1.65f,12450,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
-    {"ПАЗ «Вектор NEXT»","Средний","paz.jpg",8.8f,2.41f,2.91f,4.76f,-2.36f,0,82,1.88f,7450,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
-    {"КАвЗ-4270","Средний низкопольный","kavz.jpg",10.23f,2.50f,3.24f,4.90f,-2.38f,0,76,1.72f,9550,84,{212,218,220,255},{225,225,222,255},{41,106,164,255}},
-    {"МАЗ-203.047","Большой низкопольный","maz.jpg",11.98f,2.54f,3.19f,5.90f,-2.39f,0,79,1.52f,11900,103,{222,179,73,255},{225,216,185,255},{55,65,68,255}},
-    {"НефАЗ-5299","Большой низкопольный","nefaz.jpg",11.99f,2.50f,3.20f,5.96f,-2.37f,0,72,1.61f,12300,105,{223,223,216,255},{219,222,220,255},{28,112,175,255}},
-    {"ЛиАЗ-6213.65","Сочленённый · 3 оси","artic-liaz.jpg",18.04f,2.50f,3.04f,5.96f,-3.15f,10.43f,63,1.27f,17300,155,{227,231,228,255},{216,223,223,255},{34,131,92,255}},
-    {"Икарус-280.33","Исторический · сочленённый","ikarus.jpg",16.50f,2.50f,3.16f,5.40f,-2.44f,9.42f,58,1.23f,12900,140,{224,157,48,255},{227,174,81,255},{244,228,194,255}},
+    {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,2.50f,2.88f,5.96f,-2.36f,0,94,1.75f,12800,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
+    {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,2.50f,3.05f,5.82f,-2.35f,0,101,1.85f,12450,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
+    {"ПАЗ «Вектор NEXT»","Средний","paz.jpg",8.8f,2.41f,2.91f,4.76f,-2.36f,0,112,2.1f,7450,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
+    {"КАвЗ-4270","Средний низкопольный","kavz.jpg",10.23f,2.50f,3.24f,4.90f,-2.38f,0,98,1.92f,9550,84,{212,218,220,255},{225,225,222,255},{41,106,164,255}},
+    {"МАЗ-203.047","Большой низкопольный","maz.jpg",11.98f,2.54f,3.19f,5.90f,-2.39f,0,105,1.73f,11900,103,{222,179,73,255},{225,216,185,255},{55,65,68,255}},
+    {"НефАЗ-5299","Большой низкопольный","nefaz.jpg",11.99f,2.50f,3.20f,5.96f,-2.37f,0,97,1.81f,12300,105,{223,223,216,255},{219,222,220,255},{28,112,175,255}},
+    {"ЛиАЗ-6213.65","Сочленённый · 3 оси","artic-liaz.jpg",18.04f,2.50f,3.04f,5.96f,-3.15f,10.43f,87,1.49f,17300,155,{227,231,228,255},{216,223,223,255},{34,131,92,255}},
+    {"Икарус-280.33","Исторический · сочленённый","ikarus.jpg",16.50f,2.50f,3.16f,5.40f,-2.44f,9.42f,82,1.44f,12900,140,{224,157,48,255},{227,174,81,255},{244,228,194,255}},
 }};
 
 namespace {
 Point headingVector(float direction) { return {std::sin(direction),std::cos(direction)}; }
+float baySpacing(float length) {return (length-.58f)/std::max(3,int(length/1.68f));}
 }
+float frontDoorCenter(float length) {return (length-.58f-baySpacing(length))*.5f;}
+float frontDoorWidth(float length) {return baySpacing(length)-.16f;}
 Trip::Trip(const Route& r,const Bus& b):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),trailerYaw(yaw) {
     position=position+rightOf(headingVector(yaw))*1.8f;
     lastProjection=position;
@@ -159,8 +167,8 @@ float Trip::remaining() const {
     if(routeOffset>24)return length(position-stop().road);
     return stop().at-progress;
 }
-bool Trip::atStop() const { return length(position-stop().road)<21.5f&&speed<.48f; }
-float Trip::limit() const { return (reverse?std::min(16.f,bus.topSpeed*.23f):bus.topSpeed)*(1-.42f*damage); }
+bool Trip::atStop() const { return !falling&&length(position-stop().road)<8.5f&&speed<.48f; }
+float Trip::limit() const { return (reverse?std::min(22.f,bus.topSpeed*.23f):bus.topSpeed)*(1-.16f*damage); }
 Point Trip::hitch() const { return position-headingVector(yaw)*(bus.cabLength()*.5f+.41f); }
 Point Trip::trailerPosition() const { return hitch()-headingVector(trailerYaw)*(bus.trailerLength()*.5f+.36f); }
 int Trip::queued() const {
@@ -177,29 +185,54 @@ std::string Trip::toggleDoors() {
         if(!ready)return {};
         ready=false;parked=false;
         if(index+1==int(route.stops.size()))finished=true;
-        else ++index;
+        else {++index;timeNearStop=0;}
     } else {
         if(!atStop())return speed>=.55f?"Сначала остановите автобус.":"Подъедьте к посадочной площадке.";
-        speed=0;doors=true;exchangeTimer=.55f;exchanging=true;ready=false;
+        speed=0;doors=true;exchanging=true;ready=false;
         totalOff=remainingOff=alightCount();
         totalOn=remainingOn=std::min(queued(),bus.capacity-passengers+remainingOff);
+        const auto door=frontDoor();
+        const auto forward=headingVector(yaw);
+        const auto side=rightOf(forward);
+        const auto inside=door-side*.97f-forward*.24f;
+        const auto platform=stop().shelter(headingVector(route.heading(stop().at)));
+        for(int i=0;i<totalOff;++i) {
+            const auto street=platform+forward*(9.f+i*1.6f)+side*1.25f;
+            riders.push_back({inside,door,platform,street,elapsed+.55f+i*.65f,0,index*11+i+4,true});
+        }
+        const float boardingStart=.75f+totalOff*.65f+(totalOff?1.65f:0.f);
+        float lead=0;
+        for(int i=0;i<totalOn;++i) {
+            const auto waiting=waitingRider(i);
+            lead=std::max(lead,length(waiting-door)/1.85f+.65f);
+            riders.push_back({inside,door,waiting,{},elapsed+boardingStart+i*.72f,lead,index*11+i,false});
+        }
     }
     return {};
 }
-bool Trip::switchDirection() {
-    if(speed>.22f||doors||finished)return false;
-    speed=0;
-    reverse=!reverse;
-    return true;
+Point Trip::frontDoor() const {
+    const auto forward=headingVector(yaw);
+    return position+forward*frontDoorCenter(bus.cabLength())
+                   +rightOf(forward)*(bus.width*.5f+.09f);
+}
+Point Trip::waitingRider(int i) const {
+    const auto forward=headingVector(route.heading(stop().at));
+    return stop().shelter(forward)+rightOf(forward)*(-.72f+(i%2)*.49f)
+        +forward*(-3.9f+i*.92f+(i%2==0?1.f:-1.f)*approachRemaining(i));
+}
+float Trip::approachRemaining(int i) const {
+    if(i<3)return 0.f;
+    return std::max(0.f,6.5f+(i%4)*1.6f-timeNearStop*1.56f);
 }
 bool Trip::recover() {
     if(doors||finished)return false;
-    progress=std::max(0.0f,stop().at-11);
+    progress=std::max(0.0f,stop().at-4.5f);
     yaw=trailerYaw=route.heading(progress);
     position=route.point(progress)+rightOf(headingVector(yaw))*1.8f;
     lastProjection=position;
     speed=steering=collisionYaw=shake=routeOffset=0;
-    slideVelocity={};missed=reverse=false;
+    slideVelocity={};lateralSpeed=directionHold=verticalSpeed=0;
+    missed=reverse=heightKnown=elevated=falling=false;
     return true;
 }
 void Trip::applyContact(Point correction,Point deltaV,float spin) {
@@ -229,34 +262,57 @@ void Trip::updateNavigation() {
 void Trip::update(float dt,Inputs input) {
     if(finished)return;
     elapsed+=dt;
+    if(length(position-stop().road)<115.f)timeNearStop+=dt;
     shake*=std::exp(-dt*3.1f);
     doorAnimation=std::clamp(doorAnimation+(doors?dt:-dt)*2.1f,0.0f,1.0f);
     if(exchanging) {
-        exchangeTimer-=dt;
-        if(exchangeTimer<=0) {
-            if(remainingOff>0) {--remainingOff;--passengers;++transported;exchangeTimer+=.31f;}
-            else if(remainingOn>0) {--remainingOn;++passengers;++boarded;exchangeTimer+=.38f;}
-            else {exchanging=false;ready=true;}
+        for(auto& rider:riders) {
+            if(rider.counted||elapsed-rider.start<(rider.leaving?1.f:rider.duration))continue;
+            rider.counted=true;
+            if(rider.leaving) {
+                --remainingOff;--passengers;++transported;
+            } else {
+                --remainingOn;++passengers;++boarded;
+            }
         }
+        exchanging=remainingOff>0||remainingOn>0;
+        ready=!exchanging;
     }
+    std::erase_if(riders,[&](const RiderWalk& rider) {
+        return elapsed-rider.start>(rider.leaving?15.f:rider.duration);
+    });
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
     collisionYaw*=std::exp(-dt*2.0f);
-    const float topAngle=std::min(.69f,std::atan((bus.wheelbase*4.65f)/std::max(1.0f,speed*speed)));
+    const float topAngle=std::min(.83f,std::atan((bus.wheelbase*11.2f)/std::max(1.0f,speed*speed)));
     const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
-    const float steeringRate=(std::abs(steerTarget)>.001f?2.45f:2.25f)*dt;
+    const float steeringRate=(std::abs(steerTarget)>.001f?3.6f:2.9f)*dt;
     steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
     if(doors){speed=0;updateNavigation();return;}
 
-    const float motor=input.gas&&!input.brake?bus.engine*(1-.42f*damage)*(reverse?.73f:1.f):0.f;
-    speed=std::clamp(speed+(motor-(input.brake?4.7f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
-    if(input.gas&&speed>.04f)parked=false;
-    if(speed<.015f&&length(slideVelocity)<.018f){updateNavigation();return;}
+    const bool wantsReverse=input.reverseRequest&&!input.gas;
+    const bool opposite=(reverse&&input.gas)||(!reverse&&wantsReverse);
+    const bool braking=input.brake||opposite;
+    directionHold=opposite&&speed<.08f?directionHold+dt:0.f;
+    if(directionHold> (reverse?.16f:.34f)) {
+        reverse=wantsReverse;
+        directionHold=0;
+    }
+    const bool throttle=!input.brake&&(reverse?wantsReverse:input.gas) && !opposite;
+    const float motor=throttle&&!falling?bus.engine*(1-.18f*damage)*(reverse?.73f:1.f):0.f;
+    if(!falling)speed=std::clamp(speed+(motor-(braking?5.4f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
+    if(throttle&&speed>.04f)parked=false;
+    if(speed<.015f&&length(slideVelocity)<.018f&&std::abs(lateralSpeed)<.018f){updateNavigation();return;}
 
     const auto oldHitch=hitch();
     const float travel=signedSpeed()*dt;
-    const float turn=(signedSpeed()*std::tan(steering)/bus.wheelbase+collisionYaw)*dt;
+    const float curvature=std::tan(steering)/bus.wheelbase;
+    const float demand=speed*speed*std::abs(curvature);
+    const float slip=(speed>12.f&&!falling?std::clamp((demand-5.0f)*.16f,0.f,.85f):0.f);
+    const float turn=((falling?0.f:signedSpeed()*curvature*(1.f-slip*.37f))+collisionYaw)*dt;
+    const float targetSlide=std::copysign(slip*speed*.36f,steering);
+    if(!falling)lateralSpeed=std::lerp(lateralSpeed,targetSlide,1-std::exp(-dt*(slip>0?2.3f:4.7f)));
     const auto backAxle=position+headingVector(yaw)*bus.rearAxle;
-    position=backAxle+headingVector(yaw+turn*.5f)*travel+slideVelocity*dt-headingVector(yaw+turn)*bus.rearAxle;
+    position=backAxle+headingVector(yaw+turn*.5f)*travel+(slideVelocity+rightOf(headingVector(yaw))*lateralSpeed)*dt-headingVector(yaw+turn)*bus.rearAxle;
     yaw=std::remainder(yaw+turn,6.28318530718f);
     if(bus.articulated()) {
         const Point hitchMove=hitch()-oldHitch;
