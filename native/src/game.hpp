@@ -34,6 +34,7 @@ struct Stop {
     std::string name;
     float at{};
     Point road{}, platform{};
+    Point shelter(Point forward) const;
 };
 struct Street { float at{}; std::string name; };
 struct Route {

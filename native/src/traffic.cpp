@@ -386,10 +386,10 @@ void Traffic::obstacles(Trip& trip) {
             resolve(trip,{mid,angle(edge),.24f,size*.5f},nullptr);
         }
     }
-    const auto& s=trip.stop();
-    if(length(s.road-trip.position)<19) {
+    for(const auto& s:trip.route.stops) {
+        if(length(s.road-trip.position)>30.f)continue;
         auto forward=heading(trip.route.heading(s.at)), r=rightOf(forward);
-        Point platform=s.road+r*std::clamp(std::abs(dot(s.platform-s.road,r)),5.9f,12.5f);
+        const Point platform=s.shelter(forward);
         resolve(trip,{platform+r*.24f,angle(forward),1.03f,2.65f},nullptr);
     }
 }

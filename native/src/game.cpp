@@ -111,6 +111,11 @@ Point Route::point(float at) const {
     float t=(at-distances[i])/std::max(.0001f,distances[i+1]-distances[i]);
     return shape[i]+(shape[i+1]-shape[i])*t;
 }
+Point Stop::shelter(Point forward) const {
+    const auto right=rightOf(forward);
+    return road+right*std::clamp(std::abs(dot(platform-road,right)),5.9f,12.5f);
+}
+
 float Route::heading(float at,float smoothing) const {
     Point v=point(at+smoothing)-point(at-smoothing);
     return std::atan2(v.x,v.z);
@@ -236,9 +241,9 @@ void Trip::update(float dt,Inputs input) {
     }
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
     collisionYaw*=std::exp(-dt*2.0f);
-    const float topAngle=std::min(.55f,std::atan((bus.wheelbase*3.65f)/std::max(1.0f,speed*speed)));
+    const float topAngle=std::min(.69f,std::atan((bus.wheelbase*4.65f)/std::max(1.0f,speed*speed)));
     const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
-    const float steeringRate=(std::abs(steerTarget)>.001f?.90f:1.55f)*dt;
+    const float steeringRate=(std::abs(steerTarget)>.001f?2.45f:2.25f)*dt;
     steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
     if(doors){speed=0;updateNavigation();return;}
 

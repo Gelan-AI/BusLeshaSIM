@@ -754,8 +754,8 @@ struct World::Data {
     std::array<BusSkirts,buses.size()> skirts{};
     Texture2D contactShadow{};
     std::array<std::array<Mesh,CarParts>,std::size_t(VehicleKind::Count)> carShapes{};
-    Texture2D stopTexture{},stationName{},theatreName{};
-    std::string paintedStop;
+    Texture2D stationName{},theatreName{};
+    std::unordered_map<std::string,Texture2D> stopSigns;
     Camera3D camera{};
     bool snapCamera=true;
     int cameraMode{};
@@ -866,7 +866,7 @@ struct World::Data {
         UnloadMesh(signBoard);
         UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);
         for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
-        if(stopTexture.id)UnloadTexture(stopTexture);
+        for(const auto& [name,sign]:stopSigns)UnloadTexture(sign);
         if(stationName.id)UnloadTexture(stationName);
         if(theatreName.id)UnloadTexture(theatreName);
         UnloadRenderTexture(shadow);MemFree(caster.maps);MemFree(ground.maps);UnloadShader(depth);
@@ -1340,19 +1340,19 @@ struct World::Data {
         label(theatreName,"Д Р А М А Т И Ч Е С К И Й   Т Е А Т Р",{-930.21f,857.875f},
               {-45.15f,0},14.6f,30,1.75f,{105,70,36,255});
     }
-    void paintSign(const Stop& stop,Font font) {
-        if(paintedStop==stop.name)return;
-        paintedStop=stop.name;
-        if(stopTexture.id)UnloadTexture(stopTexture);
+    Texture2D stopSign(const Stop& stop,Font font) {
+        if(auto sign=stopSigns.find(stop.name);sign!=stopSigns.end())return sign->second;
         auto board=GenImageColor(512,96,{37,71,94,255});
         ImageDrawRectangle(&board,0,85,512,11,{129,158,168,255});
         const auto textWidth=MeasureTextEx(font,stop.name.c_str(),42,0).x;
         const float size=std::min(42.0f,42.0f*460/std::max(textWidth,1.0f));
         ImageDrawTextEx(&board,font,stop.name.c_str(),{18,22},size,0,{233,238,231,255});
-        stopTexture=LoadTextureFromImage(board);
+        auto stopTexture=LoadTextureFromImage(board);
         UnloadImage(board);
         GenTextureMipmaps(&stopTexture);
         SetTextureFilter(stopTexture,TEXTURE_FILTER_TRILINEAR);
+        stopSigns.emplace(stop.name,stopTexture);
+        return stopTexture;
     }
     void pedestrian(Point point,float yaw,int style,float step) {
         const float floor=height(point)+.095f;
@@ -1369,11 +1369,10 @@ struct World::Data {
         passengers.draw(style,surface[Plain],transform);
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
     }
-    void canopy(const Trip& trip) {
-        auto& s=trip.stop();
+    void canopy(const Trip& trip,const Stop& s,Font font) {
         Point forward{std::sin(trip.route.heading(s.at)),std::cos(trip.route.heading(s.at))};
         Point r=rightOf(forward);
-        Point platform=s.road+r*std::clamp(std::abs(dot(s.platform-s.road,r)),5.9f,12.5f);
+        const Point platform=s.shelter(forward);
         const float base=height(platform);
         const float yaw=std::atan2(forward.x,forward.z);
         auto p=[&](float x,float y,float z){return v3(platform+r*x+forward*z,base+y);};
@@ -1415,9 +1414,10 @@ struct World::Data {
         part(-1.05f,2.91f,3.85f,{.13f,.45f,.40f},{25,95,147,255});
         part(-1.12f,2.91f,3.85f,{.04f,.25f,.235f},{238,241,232,255});
         const auto original=surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture;
-        surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=stopTexture;
+        surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=stopSign(s,font);
         object(signBoard,Plain,p(-.82f,2.71f,0),{3.9f,.61f,1},WHITE,yaw+pi*.5f);
         surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=original;
+        if(&s!=&trip.stop()||length(s.road-trip.position)>=105.f)return;
         const int total=std::min(10,trip.queued());
         const int count=trip.ready?0:trip.exchanging?std::min(total,int(std::ceil(total*float(trip.remainingOn)/std::max(1,trip.totalOn)))):total;
         for(int i=0;i<count;i++) {
@@ -1625,8 +1625,6 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const float shadowFlag=highQuality?1.f:0.f;
     SetShaderValue(d.shader,d.shadowsUniform,&shadowFlag,SHADER_UNIFORM_FLOAT);
     SetShaderValueMatrix(d.shader,d.lightUniform,d.lightProjection);
-    const bool stopVisible=length(trip.stop().road-p)<105;
-    if(stopVisible)d.paintSign(trip.stop(),signFont);
 
     const float road=d.drivingY(p);
     if(d.snapCamera)d.driveHeight=road;
@@ -1692,7 +1690,9 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))d.vehicle(car);
     d.landmarkNames(p,signFont);
-    if(stopVisible)d.canopy(trip);
+    for(const auto& stop:trip.route.stops) {
+        if(length(stop.road-p)<270.f)d.canopy(trip,stop,signFont);
+    }
     if(d.cameraMode!=1)d.bus(trip,d.driveHeight);
     rlEnableBackfaceCulling();
     EndMode3D();

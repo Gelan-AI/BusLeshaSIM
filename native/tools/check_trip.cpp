@@ -15,8 +15,8 @@ int main(int argc,char** argv) {
     {
         Trip manual(map.routes.front(),buses[0]);
         const float initial=manual.yaw;
-        for(int i=0;i<75;i++)manual.update(.02f,{false,false,1});
-        assert(manual.steering>.4f&&manual.yaw==initial);
+        for(int i=0;i<12;i++)manual.update(.02f,{false,false,1});
+        assert(manual.steering>.57f&&manual.yaw==initial);
         for(int i=0;i<110;i++)manual.update(.02f,{true,false,1});
         assert(angleDiff(initial,manual.yaw)>.2f);
         assert(!manual.switchDirection());
