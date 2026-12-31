@@ -63,3 +63,9 @@ bash native/tools/build_windows.sh
 ```
 
 Исполняемый файл находится в `native/build-win64/NKZ-Transit.exe`. `native/tools/embed_assets.py` помещает папку `native/assets` в ресурс PE. `native/tools/pack_world.py` пересобирает базу города из файлов карты предыдущей версии в `assets`, исходных полигонов OSM в папке `osm` и тайлов высот Terrarium в папке `height`. Сетки строятся при подъезде к участку, передаются в видеобуферы и освобождаются по мере удаления автобуса.
+
+## Сборка и выпуск в GitHub
+
+GitHub Actions собирает Windows x64 без UCRT при отправке изменений в `main` или `master`, для pull request и при ручном запуске workflow **Windows x64**. EXE, ZIP и контрольные суммы доступны в артефакте `NKZ-Transit-Windows-x64`.
+
+Чтобы опубликовать версию, отправьте тег вида `v1.0.0` на нужном коммите. Workflow добавит EXE, ZIP с инструкцией и лицензиями и файл SHA256SUMS в GitHub Releases. EXE использует системный графический драйвер с OpenGL 3.3.

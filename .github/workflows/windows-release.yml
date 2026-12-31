@@ -1,0 +1,101 @@
+name: Windows x64
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Fetch and verify the Windows toolchain
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20250528/llvm-mingw-20250528-msvcrt-ubuntu-22.04-x86_64.tar.xz \
+            --output llvm-mingw.tar.xz
+          curl --fail --location --retry 3 \
+            https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_win64_mingw-w64.zip \
+            --output raylib-win.zip
+          sha256sum --check <<'CHECKSUMS'
+          75668463f1b137fefd9ebdbd4fd5a57c1bde4475e817290bb6387dfefe9d38f3  llvm-mingw.tar.xz
+          fe8feda1b92fc02826e2d19c631d648fd0563b93b144893fe18140e9fe4fb6fd  raylib-win.zip
+          CHECKSUMS
+          tar --extract --file llvm-mingw.tar.xz
+          unzip -q raylib-win.zip
+
+      - name: Build and verify Windows x64 EXE
+        shell: bash
+        run: |
+          export LLVM_MINGW_ROOT="$RUNNER_TEMP/llvm-mingw-20250528-msvcrt-ubuntu-22.04-x86_64"
+          export RAYLIB_ROOT="$RUNNER_TEMP/raylib-5.5_win64_mingw-w64"
+          bash native/tools/build_windows.sh "$RUNNER_TEMP/nkz-build"
+          mkdir -p dist
+          install -m 0644 "$RUNNER_TEMP/nkz-build/NKZ-Transit.exe" dist/NKZ-Transit.exe
+          test -s dist/NKZ-Transit.exe
+          objdump -f dist/NKZ-Transit.exe | grep -q '^architecture: i386:x86-64,'
+          objdump -p dist/NKZ-Transit.exe > "$RUNNER_TEMP/nkz-imports.txt"
+          grep -iq 'DLL Name: msvcrt.dll' "$RUNNER_TEMP/nkz-imports.txt"
+          if grep -Eiq 'DLL Name: (api-ms-win-crt-|ucrtbase\.dll)' "$RUNNER_TEMP/nkz-imports.txt"; then
+            echo 'Unexpected UCRT dependency' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          exe = Path("dist/NKZ-Transit.exe")
+          archive = Path("dist/NKZ-Transit-Windows-x64.zip")
+          with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
+              package.write(exe, exe.name)
+              manual = Path("native/README.md").read_text(encoding="utf-8")
+              package.writestr("Как запустить.md", manual.split("## Сборка из исходников", 1)[0].rstrip() + "\n")
+              for name in ("MAP-CREDITS.txt", "RAYLIB-LICENSE.txt", "Noto-LICENSE.txt"):
+                  package.write(Path("native/assets") / name, name)
+          with ZipFile(archive) as package:
+              assert package.testzip() is None
+              assert package.read(exe.name) == exe.read_bytes()
+          PY
+          (cd dist && sha256sum NKZ-Transit.exe NKZ-Transit-Windows-x64.zip > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: NKZ-Transit-Windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: NKZ-Transit-Windows-x64
+          path: dist
+
+      - name: Publish tagged Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "НКЗ.ТРАНЗИТ $GITHUB_REF_NAME" \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
