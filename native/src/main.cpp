@@ -10,6 +10,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -268,7 +269,12 @@ class Game {
     float toastTime=0;
     std::string toast;
 public:
-    Game(const Map& m,const Assets& assets):map(m),ui(assets),mapView(m),world(m,assets),audio(assets) {
+    Game(const Map& m,const Assets& assets,bool software,bool noAudio):
+        map(m),ui(assets),mapView(m),world(m,assets),audio(assets,noAudio) {
+        if(software) {
+            highGraphics=false;
+            viewDistance=650;
+        }
         for(std::size_t i=0;i<buses.size();i++) {
             pictures[i]=assets.texture(buses[i].photo);
             SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
@@ -669,7 +675,13 @@ void installStartupDiagnostics();
 void showStartupError(const char* message);
 #endif
 
-int main() {
+int main(int argc,char** argv) {
+    bool software=false,noAudio=false;
+    for(int i=1;i<argc;++i) {
+        const std::string_view option=argv[i];
+        if(option=="--software")software=true;
+        if(option=="--no-audio")noAudio=true;
+    }
     SetTraceLogLevel(LOG_WARNING);
 #ifdef _WIN32
     installStartupDiagnostics();
@@ -693,7 +705,7 @@ int main() {
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
         const Map map(resources.read("novokuznetsk.nkz"));
         stage="Renderer and audio";
-        Game game(map,resources);
+        Game game(map,resources,software,noAudio);
         stage="Game loop";
         while(!WindowShouldClose()){
             float dt=std::min(.25f,GetFrameTime());

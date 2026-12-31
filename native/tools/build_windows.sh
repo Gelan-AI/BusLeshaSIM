@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 output_dir="$(realpath -m "${1:-$project_dir/build-win64}")"
-: "${LLVM_MINGW_ROOT:?Path to the LLVM-MinGW UCRT toolchain}"
+: "${LLVM_MINGW_ROOT:?Path to the LLVM-MinGW toolchain}"
 : "${RAYLIB_ROOT:?Path to the raylib 5.5 Windows MinGW-w64 distribution}"
 tool_dir="$(realpath "$LLVM_MINGW_ROOT")/bin"
 raylib_dir="$(realpath "$RAYLIB_ROOT")"

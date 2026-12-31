@@ -7,7 +7,7 @@
 
 class GameAudio {
 public:
-    explicit GameAudio(const Assets& assets);
+    explicit GameAudio(const Assets& assets,bool disabled=false);
     ~GameAudio();
     bool muted() const { return silent; }
     void toggleMute();

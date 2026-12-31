@@ -4,7 +4,8 @@
 #include <sstream>
 #include <string>
 
-GameAudio::GameAudio(const Assets& assets) {
+GameAudio::GameAudio(const Assets& assets,bool disabled) {
+    if(disabled)return;
     InitAudioDevice();
     if(!IsAudioDeviceReady())return;
     SetAudioStreamBufferSizeDefault(1024);
