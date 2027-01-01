@@ -180,6 +180,16 @@ int main(int argc,char** argv) {
     }));
     std::cout<<"Roadside inspection, officer walk, fine, patrol departure and violation reset passed\n";
 
+    checkpoint.props={{1,0,8,{{0,70}},{0,70,0,70}}};
+    Traffic street(checkpoint,straight);
+    Trip impact(straight,buses[0]);
+    impact.position={0,65.f};impact.yaw=0.f;impact.speed=7.f;impact.progress=405.f;
+    street.update(impact,.018f);
+    const auto* displaced=street.propMotion(&checkpoint.props.front());
+    assert(displaced&&displaced->tilt>0.f&&length(displaced->displacement)>0.f);
+    assert(street.violations()==0);
+    std::cout<<"Mapped street furniture tips and moves on contact\n";
+
     auto obstacle=std::find_if(map.props.begin(),map.props.end(),[](auto& feature){return feature.kind==0;});
     if(obstacle!=map.props.end()) {
         Trip obstacleTrip(route,buses[0]);

@@ -407,10 +407,23 @@ void Traffic::move(Vehicle& c,const Trip& trip,float dt) {
         updateHorn(c,false,dt);
         if(c.departure>0.f) {
             c.departure+=dt;
-            const auto delta=c.departureTarget-c.position;
-            const float turn=length(delta)>4.f?std::clamp(angleDiff(c.yaw,angle(delta)),-1.7f*dt,1.7f*dt):0.f;
+            const auto busForward=heading(trip.yaw);
+            const auto side=rightOf(busForward);
+            const auto position=c.position-trip.position;
+            const float lengthwise=dot(position,busForward);
+            const float lateral=dot(position,side);
+            const float clearance=(trip.bus.width+vehicleSpec(c).width)*.5f+.95f;
+            const auto delta=lengthwise < trip.bus.cabLength()*.5f+6.f&&std::abs(lateral)<clearance?
+                side*((lateral>0.f?1.f:-1.f)*(clearance+.75f)-lateral)+busForward*1.7f:
+                c.departureTarget-c.position;
+            const float turn=length(delta)>.15f?std::clamp(angleDiff(c.yaw,angle(delta)),-2.5f*dt,2.5f*dt):0.f;
             c.braking=false;
-            advancePatrol(c,trip,c.yaw+turn,std::min(16.f,c.speed+2.7f*dt),dt);
+            advancePatrol(c,trip,c.yaw+turn,std::min(16.f,c.speed+3.1f*dt),dt);
+            if(c.braking) {
+                // Leave room to steer away from the stopped bus after parking close behind it.
+                advancePatrol(c,trip,c.yaw,-3.f,dt);
+                c.speed=0.f;
+            }
         }
         return;
     }
