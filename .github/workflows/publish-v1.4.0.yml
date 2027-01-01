@@ -1,0 +1,58 @@
+name: Publish v1.4.0
+
+on:
+  push:
+    branches:
+      - publish/v1.4.0
+    paths:
+      - .github/workflows/publish-v1.4.0.yml
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: publish-v1.4.0
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: v1.4.0
+      SOURCE_COMMIT: dfadb3bb78e6ce8671902fdd0c5aef8735c631f8
+      WINDOWS_RUN: '53027829404'
+      WINDOWS_ARTIFACT: '18354453953'
+      WINDOWS_DIGEST: 81cdb4fa1e3967ce54e1980ffba692442555c38a406643ff9b5747f34c8264e9
+    steps:
+      - name: Fetch and verify the completed Windows build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          read -r status conclusion head_sha < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WINDOWS_RUN" \
+            --jq '[.status,.conclusion,.head_sha] | join(" ")')
+          test "$status" = completed
+          test "$conclusion" = success
+          test "$head_sha" = "$SOURCE_COMMIT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WINDOWS_ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$WINDOWS_DIGEST" | sha256sum --check
+          mkdir windows-release
+          unzip -q windows-artifact.zip -d windows-release
+          cd windows-release
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Publish the verified build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/windows-release"
+          cat > notes.md <<'NOTES'
+          - Добавлены маршруты № 67, 8, 23 и 91. Всего в диспетчерской 12 маршрутов.
+          - Маршрут № 67 идёт от железнодорожного вокзала по проспекту Курако до Соснового Лога.
+          - Добавлены объявления для новых остановок и прокрутка списка маршрутов.
+          - Доступны день, вечер с закатом и ночь. Во время погони можно остановиться на обочине для оформления штрафа.
+          
+          Поддерживаются Windows 10 и 11 x64. Можно скачать и запустить EXE или распаковать ZIP с инструкцией.
+          NOTES
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_COMMIT" --title "НКЗ.ТРАНЗИТ $VERSION" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
