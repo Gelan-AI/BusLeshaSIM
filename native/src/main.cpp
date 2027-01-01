@@ -385,7 +385,7 @@ public:
         audio.reset();
         audio.message("@welcome");
         wasTipped=false;
-        world.resetCamera();toastTime=0;navigator={1e6f,1e6f};
+        world.resetSnowbanks();world.resetCamera();toastTime=0;navigator={1e6f,1e6f};
     }
     void select(int route) {
         selected=(route+int(map.routes.size()))%int(map.routes.size());
@@ -513,7 +513,7 @@ public:
             for(int i=0;i<count;i++){
                 trip->update(dt/count,input);
                 world.followRoadHeight(*trip,dt/count);
-                if(winter)world.applySnowResistance(*trip,dt/count);
+                if(winter)world.applySnowResistance(*trip);
                 traffic->update(*trip,dt/count,&world);
             }
             if(trip->tipped&&!wasTipped) {
@@ -884,6 +884,30 @@ public:
         if(trip->missed) {
             panel({535,79,530,43},{116,46,24,237},{218,115,74,255},8);
             ui.center("Пропущена остановка · "+trip->stop().name,800,88,18,white,true);
+        }
+        if(!trip->elevated&&!trip->falling&&!trip->reverse) {
+            const Point heading{std::sin(trip->yaw),std::cos(trip->yaw)};
+            const auto nose=trip->position+heading*(trip->bus.cabLength()*.487f);
+            const Crossing* signal=nullptr;
+            float closest=77.f;
+            for(const auto& crossing:traffic->crossings()) {
+                const auto alignment=dot(crossing.along,heading);
+                if(!crossing.controlled||std::abs(alignment)<.77f)continue;
+                const auto relative=crossing.center-nose;
+                const float advance=dot(relative,heading);
+                if(advance<-.2f||advance>=closest||
+                   std::abs(dot(relative,rightOf(crossing.along)))>crossing.halfWidth+.35f)continue;
+                closest=advance;
+                signal=&crossing;
+            }
+            if(signal) {
+                const bool red=signal->red(trip->elapsed);
+                const Color color=red?Color{254,103,92,255}:Color{97,235,157,255};
+                const float top=trip->missed?130.f:80.f;
+                panel({681,top,238,38},alpha(back,238),color,7);
+                DrawCircle(700,int(top+19.f),5,color);
+                ui.center(red?"Красный свет":"Зелёный свет",805,top+9,17,color,true);
+            }
         }
         DrawLine(137,743,137,825,outline);
         ui.text("В салоне  "+std::to_string(trip->passengers)+" / "+std::to_string(trip->bus.capacity),151,747,17,white,true);

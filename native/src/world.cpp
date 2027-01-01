@@ -14,6 +14,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -26,13 +27,13 @@ constexpr Color edgePaint{227,229,219,255},lanePaint{235,232,218,255};
 enum Surface {
     Panel,Plaster,Brickwall,Office,Asphalt,Concrete,Grass,Gravel,Roof,Brick,
     Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,
-    PhotoStation,PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,PhotoRubber,PhotoPalace,
+    PhotoStation,PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,PhotoRubber,PhotoPalace,PhotoOctober,PhotoMet44,PhotoLocalMuseum,
     Plain,RoadPaint,Luminous,SurfaceCount
 };
 const char* materials[]={"panel","plaster","brickwall","office","asphalt","concrete","grass","gravel",
                          "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water",
                          "photo-station","photo-theatre","photo-fortress","photo-museum","photo-cathedral",
-                         "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber","photo-palace"};
+                         "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber","photo-palace","photo-october","photo-met44","photo-local-museum"};
 // Avoid identifiers that GLSL extensions introduce as keywords, such as patch.
 constexpr const char* windowMask=R"(float windowEmission(int facade,vec2 facadeUV) {
     vec2 cell=floor(facadeUV*2.0);
@@ -1093,6 +1094,7 @@ struct ChunkIndex {
     std::vector<const StreetSign*> signs;
 };
 struct Snowbank { Point center,along; float halfLength,halfWidth,height; };
+std::int64_t snowbankKey(Point p) { return tileKey(int(std::lround(p.x*100.f)),int(std::lround(p.z*100.f))); }
 struct PropMesh {
     const Feature* source{};
     Vector3 pivot{};
@@ -1103,6 +1105,7 @@ struct ChunkMesh {
     int x{},z{};
     Texture2D ground{};
     Mesh snowbanks{};
+    bool snowDirty{};
     std::vector<Snowbank> drifts;
     std::vector<PropMesh> props;
     std::vector<Vector3> lamps;
@@ -1147,12 +1150,16 @@ struct World::Data {
     struct ParkingSpace { Point center; float yaw; int index; };
     std::vector<ParkingSpace> parking;
     Texture2D stationName{},theatreName{};
+    std::vector<StreetSign> houseSigns;
     std::unordered_map<std::string,Texture2D> stopSigns;
     std::unordered_map<std::string,Texture2D> placeSigns;
     Camera3D camera{};
     bool snapCamera=true;
     int cameraMode{};
     float viewYaw{},viewPitch{},orbitDistance=14.5f;
+    struct SnowBurst { Point center, heading; float started, size; };
+    std::unordered_set<std::int64_t> brokenBanks;
+    std::vector<SnowBurst> snowBursts;
     float frameTime{};
     float driveHeight{};
     float cachedTire{}; // wheel roll angle in radians
@@ -1338,6 +1345,17 @@ struct World::Data {
             if(cell.roads.empty())cell.roads=cell.baseRoads;
             cell.roads.insert(cell.roads.end(),cell.extraRoads.begin(),cell.extraRoads.end());
         }
+        for(int file=0;file<10;++file) {
+            const auto payload=root.read("house-signs-"+std::to_string(file)+".txt");
+            std::istringstream addresses(std::string(payload.begin(),payload.end()));
+            StreetSign sign{};
+            sign.height=2.58f;sign.width=2.12f;sign.mounted=true;sign.theme=4;
+            while(addresses>>sign.point.x>>sign.point.z>>sign.yaw) {
+                std::getline(addresses>>std::ws,sign.name);
+                houseSigns.push_back(sign);
+            }
+        }
+        for(const auto& sign:houseSigns)index[tileKey(tile(sign.point.x),tile(sign.point.z))].signs.push_back(&sign);
         for(const auto& sign:map.signs)index[tileKey(tile(sign.point.x),tile(sign.point.z))].signs.push_back(&sign);
         camera.fovy=58;camera.up={0,1,0};camera.projection=CAMERA_PERSPECTIVE;
     }
@@ -1801,7 +1819,10 @@ struct World::Data {
         if(label==7)return theatreFountain(batch,center,base,(f.bounds.right-f.bounds.left)*.5f);
         // OpenStreetMap way 89534000, Metallurgov Avenue 20.
         const bool palace=length(center-Point{-1008.48f,945.21f})<.45f;
-        h=palace?15.7f:std::min(h,110.f);
+        const bool october=length(center-Point{-1009.90f,221.57f})<.45f;
+        const bool met44=length(center-Point{-1024.85f,146.89f})<.45f;
+        const bool localMuseum=length(center-Point{-1169.93f,496.88f})<.45f;
+        h=palace?15.7f:october?14.1f:met44?17.1f:std::min(h,110.f);
         const auto wall=label==8?PhotoCathedral:label==9?Plain:label==12?PhotoFortress:label==1||label==11?Plaster:
             label==2||label==14?Brickwall:label==3?Office:label==4?Brick:label==10?PhotoMuseum:
             label==13?PhotoMetal:label==15?PhotoKirova:Panel;
@@ -1850,6 +1871,22 @@ struct World::Data {
                 facade.tri(av,v3(b,base+h),v3(a,base+h),{x,y+v},{x+u,y},{x,y},tint);
             } else {
                 batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
+            }
+            const auto facePhoto=[&](Surface source,Point left,Point right,float bottom,float top) {
+                batch[source].quad(v3(left,base+bottom),v3(right,base+bottom),
+                    v3(right,base+top),v3(left,base+top),WHITE);
+            };
+            if(october&&len>21.f&&a.x<-1034.f&&b.x<-1034.f) {
+                const auto near=a.z<b.z?a:b,far=a.z<b.z?b:a;
+                facePhoto(PhotoOctober,near+Point{-.14f,0},far+Point{-.14f,0},.20f,h-.10f);
+            }
+            if(met44&&len>59.f&&a.z>170.f&&b.z>170.f) {
+                const auto west=a.x<b.x?a:b,east=a.x<b.x?b:a;
+                facePhoto(PhotoMet44,west+Point{0,.15f},east+Point{0,.15f},.12f,h-.12f);
+            }
+            if(localMuseum&&len>21.f&&a.x>-1128.f&&b.x>-1128.f) {
+                const auto north=a.z<b.z?a:b,south=a.z<b.z?b:a;
+                facePhoto(PhotoLocalMuseum,south+Point{.15f,0},north+Point{.15f,0},.22f,4.0f);
             }
             if(palace&&len>72.f&&std::abs(a.z-921.75f)<.45f&&std::abs(b.z-921.75f)<.45f) {
                 const Point front{0.f,-.12f};
@@ -1983,11 +2020,34 @@ struct World::Data {
             leaves.tri(a,c,d,{u0,.995f},{u1,.002f},{u0,.002f},tint);
         }
     }
+    void rebuildSnow(ChunkMesh& chunk) const {
+        Geometry banks;
+        for(const auto& bank:chunk.drifts) {
+            const bool broken=brokenBanks.contains(snowbankKey(bank.center));
+            const float top=broken?.075f:bank.height;
+            const auto across=rightOf(bank.along);
+            const auto crest=v3(bank.center,height(bank.center)+top);
+            const auto ring=[&](int i,float scale,float rise) {
+                const float angle=i*pi/6.f;
+                const auto p=bank.center+(bank.along*(std::cos(angle)*bank.halfLength)+
+                    across*(std::sin(angle)*bank.halfWidth))*scale;
+                return v3(p,height(p)+rise);
+            };
+            for(int i=0;i<12;++i) {
+                const auto l=ring(i,.57f,top*.56f),r=ring(i+1,.57f,top*.56f);
+                horizontal(banks,crest,l,r,{222,233,248,255},1.f);
+                horizontal(banks,l,ring(i,1.f,.04f),ring(i+1,1.f,.04f),{157,174,197,255},1.f);
+                horizontal(banks,l,ring(i+1,1.f,.04f),r,{168,185,208,255},1.f);
+            }
+        }
+        if(chunk.snowbanks.vertexCount)UnloadMesh(chunk.snowbanks);
+        chunk.snowbanks=banks.upload();
+        chunk.snowDirty=false;
+    }
     ChunkMesh build(int x,int z) const {
         const Bounds b{x*tileSize,z*tileSize,(x+1)*tileSize,(z+1)*tileSize};
         Batch batch;
         ChunkMesh result{};result.x=x;result.z=z;
-        Geometry banks;
         terrain(batch,b);
         const auto cell=index.find(tileKey(x,z));
         if(cell!=index.end()) {
@@ -2052,19 +2112,7 @@ struct World::Data {
                         const Snowbank bank{center,along,1.85f+random(key+1)*2.1f,
                                             .71f+random(key+2)*.46f,.43f+random(key)*.68f};
                         result.drifts.push_back(bank);
-                        const auto crest=v3(center,height(center)+bank.height);
-                        const auto ring=[&](int i,float scale,float rise) {
-                            const float angle=i*pi/6.f;
-                            const auto p=center+(along*(std::cos(angle)*bank.halfLength)+
-                                across*(std::sin(angle)*bank.halfWidth))*scale;
-                            return v3(p,height(p)+rise);
-                        };
-                        for(int i=0;i<12;++i) {
-                            const auto l=ring(i,.57f,bank.height*.56f),r=ring(i+1,.57f,bank.height*.56f);
-                            horizontal(banks,crest,l,r,{222,233,248,255},1.f);
-                            horizontal(banks,l,ring(i,1.f,.04f),ring(i+1,1.f,.04f),{157,174,197,255},1.f);
-                            horizontal(banks,l,ring(i+1,1.f,.04f),r,{168,185,208,255},1.f);
-                        }
+
                     }
                     nextBank-=span;
                 }
@@ -2121,7 +2169,7 @@ struct World::Data {
                 ++plants;
             }
         }
-        result.snowbanks=banks.upload();
+        rebuildSnow(result);
         result.ground=bakeGround(b,cell==index.end()?nullptr:&cell->second);
         for(int s=0;s<SurfaceCount;s++)result.meshes[s]=batch[s].upload();
         return result;
@@ -2357,8 +2405,8 @@ struct World::Data {
             for(const auto& [label,texture]:placeSigns)UnloadTexture(texture);
             placeSigns.clear();
         }
-        constexpr std::array<Color,4> panels{{{38,59,70,255},{134,52,48,255},{46,90,109,255},{58,83,68,255}}};
-        constexpr std::array<Color,4> edges{{{136,180,185,255},{241,172,111,255},{161,211,217,255},{196,199,139,255}}};
+        constexpr std::array<Color,5> panels{{{38,59,70,255},{134,52,48,255},{46,90,109,255},{58,83,68,255},{30,65,112,255}}};
+        constexpr std::array<Color,5> edges{{{136,180,185,255},{241,172,111,255},{161,211,217,255},{196,199,139,255},{213,222,235,255}}};
         const auto theme=std::min<std::size_t>(place.theme,panels.size()-1);
         auto board=GenImageColor(480,104,panels[theme]);
         ImageDrawRectangle(&board,0,0,480,5,edges[theme]);
@@ -2385,14 +2433,14 @@ struct World::Data {
                 const auto cell=index.find(tileKey(x,z));
                 if(cell==index.end())continue;
                 for(const auto* sign:cell->second.signs) {
-                    if(length(sign->point-player)>range)continue;
+                    if(length(sign->point-player)>(sign->theme==4?85.f:range))continue;
                     const float floor=height(sign->point);
                     const Point forward{std::sin(sign->yaw),std::cos(sign->yaw)};
                     const bool front=dot(eye-sign->point,forward)>0.f;
                     if(sign->mounted&&!front)continue;
                     const float yaw=sign->yaw+(front?0.f:pi);
                     texture=original;
-                    const float signHeight=std::clamp(sign->width*.22f,.62f,1.08f);
+                    const float signHeight=sign->theme==4?.47f:std::clamp(sign->width*.22f,.62f,1.08f);
                     if(!sign->mounted) {
                         block(v3(sign->point,floor+sign->height*.5f),{.13f,sign->height,.13f},{77,82,85,255});
                         block(v3(sign->point,floor+sign->height),{sign->width,signHeight,.07f},{56,66,69,255},Plain,yaw);
@@ -2955,11 +3003,18 @@ float World::viewHeading(float busYaw) const {return busYaw+data->viewYaw;}
 float World::surfaceHeight(Point p,bool allowDeck) const {
     return allowDeck?data->drivingY(p):data->height(p)+.028f;
 }
-void World::applySnowResistance(Trip& trip,float dt) const {
-    if(trip.falling||trip.elevated||trip.righting())return;
+void World::resetSnowbanks() {
+    if(!data->brokenBanks.empty())
+        for(auto& [key,chunk]:data->chunks)chunk.snowDirty=true;
+    data->brokenBanks.clear();
+    data->snowBursts.clear();
+}
+
+void World::applySnowResistance(Trip& trip) {
+    if(trip.falling||trip.elevated||trip.righting()||trip.speed<.18f)return;
     const auto front=Point{std::sin(trip.yaw),std::cos(trip.yaw)};
     const auto rear=Point{std::sin(trip.trailerYaw),std::cos(trip.trailerYaw)};
-    float resistance=0.f;
+    float impact=0.f;
     const auto sample=[&](Point center,Point forward,float lengthOfBody) {
         const auto nose=center+forward*lengthOfBody*.36f;
         const auto tail=center-forward*lengthOfBody*.36f;
@@ -2968,18 +3023,24 @@ void World::applySnowResistance(Trip& trip,float dt) const {
                 const auto cell=data->chunks.find(tileKey(x,z));
                 if(cell==data->chunks.end())continue;
                 for(const auto& bank:cell->second.drifts)for(const auto contact:{nose,center,tail}) {
+                    const auto key=snowbankKey(bank.center);
+                    if(data->brokenBanks.contains(key))break;
                     const auto relative=contact-bank.center;
                     const float u=dot(relative,bank.along)/(bank.halfLength+1.f);
                     const float v=dot(relative,rightOf(bank.along))/(bank.halfWidth+trip.bus.width*.45f);
-                    resistance=std::max(resistance,bank.height*std::max(0.f,1.f-u*u-v*v));
+                    if(u*u+v*v>=.92f)continue;
+                    data->brokenBanks.insert(key);
+                    cell->second.snowDirty=true;
+                    data->snowBursts.push_back({bank.center,forward*(trip.reverse?-1.f:1.f),data->frameTime,bank.height});
+                    impact=std::max(impact,bank.height);
+                    break;
                 }
             }
     };
     sample(trip.position,front,trip.bus.cabLength());
     if(trip.bus.articulated())sample(trip.trailerPosition(),rear,trip.bus.trailerLength());
-    trip.speed*=std::exp(-dt*2.7f*resistance);
-    trip.slideVelocity=trip.slideVelocity*std::exp(-dt*3.1f*resistance);
-    trip.shake=std::max(trip.shake,resistance*std::min(.27f,trip.speed*.031f));
+    trip.speed-=std::min(trip.speed*.09f,impact*.63f);
+    trip.shake=std::max(trip.shake,impact*std::min(.13f,trip.speed*.018f));
 }
 
 void World::followRoadHeight(Trip& trip,float dt) const {
@@ -3190,6 +3251,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         SetMaterialTexture(&d.ground,MATERIAL_MAP_DIFFUSE,chunk.ground);
         DrawMesh(chunk.meshes[Grass],d.ground,MatrixIdentity());
         SetShaderValue(d.shader,d.groundUniform,&solid,SHADER_UNIFORM_VEC3);
+        if(winter&&chunk.snowDirty)d.rebuildSnow(chunk);
         if(winter&&chunk.snowbanks.vertexCount){
             d.finish(Plain);
             DrawMesh(chunk.snowbanks,d.surface[Plain],MatrixIdentity());
@@ -3318,6 +3380,21 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
             d.block(offset(0,1.38f,0),{.24f,.045f,10.7f},{50,53,56,255},Plain,rotor+blade*pi*.5f);
         d.block(offset(0,-.7f,1.5f),{.35f,.2f,.35f},
                 int(d.frameTime*3.f)%2?Color{56,125,255,255}:Color{45,60,90,255},Luminous,yaw);
+    }
+    std::erase_if(d.snowBursts,[&](const auto& burst){return d.frameTime-burst.started>1.15f;});
+    for(const auto& burst:d.snowBursts) {
+        const float age=std::max(0.f,d.frameTime-burst.started);
+        const auto side=rightOf(burst.heading);
+        const auto hash=seed(burst.center);
+        for(unsigned i=0;i<13;++i) {
+            const float lateral=(random(hash+3*i)-.5f)*5.5f;
+            const auto point=burst.center+(side*lateral+burst.heading*(.7f+random(hash+i)*3.1f))*age;
+            const float y=.15f+burst.size*.4f+(1.6f+random(hash+2*i)*2.f)*age-4.9f*age*age;
+            if(y<.03f)continue;
+            const float size=.08f+random(hash+5*i)*.15f;
+            d.object(d.roundCube,Plain,v3(point,d.height(point)+y),{size,size,size*1.3f},
+                     {218,232,248,255},float(i)+age*4.4f,MatrixRotateX(age*6.f));
+        }
     }
     d.drawSmoke();
     rlEnableBackfaceCulling();

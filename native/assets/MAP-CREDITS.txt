@@ -142,3 +142,12 @@ in the OpenStreetMap survey, ODbL. Processing: native/tools/extract_parking.py.
 photo-palace.jpg — Осипов.М, CC BY-SA 3.0. Perspective crop with a warm tint.
 https://commons.wikimedia.org/wiki/File:Дворец_металлургов.jpg
 https://www.openstreetmap.org/way/89534000
+
+House plaques: street and building numbers from the existing OpenStreetMap survey (ODbL).
+Processing: native/tools/extract_addresses.py. Plaques are placed on street-facing walls.
+Photo crops for matching façades:
+photo-october.jpg and photo-met44.jpg — Vyacheslav Bukharov, CC BY-SA 4.0.
+https://commons.wikimedia.org/wiki/File:Novokuznetsk-2022_-_21.jpg
+https://commons.wikimedia.org/wiki/File:Novokuznetsk-2022-01_-_4.jpg
+photo-local-museum.jpg — author unknown, CC0.
+https://commons.wikimedia.org/wiki/File:Nkm_mini.jpg
