@@ -1,0 +1,38 @@
+name: Publish v1.6.2
+on:
+  push:
+    branches: [publish/v1.6.2]
+    paths: [.github/workflows/publish-v1.6.2.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: fd82dcf28191f8b55c83fedcffd9aeb30a655072
+      BUILD_RUN: '53127804874'
+      ARTIFACT: '18395869073'
+      ARTIFACT_DIGEST: c153f7046cdf5a4fe5bbfa304eba8efdc5956d866fcad6b96087d929a3954dbd
+    steps:
+      - name: Verify and publish the Windows x64 build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$ARTIFACT_DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - Резервная отрисовка использует текстуры травы и дорог, панораму неба и анимацию шага. Прозрачные участки листвы и моделей пассажиров больше не перекрывают сцену. Встроенная отрисовка остаётся доступной при отказе шейдеров.
+          - Мышь привязана к области окна и масштабу интерфейса. Исправлено попадание по кнопкам в окнах разных размеров.
+          - Увеличено сцепление зимой. Штраф за красный свет начисляется при пересечении стоп-линии. Удар другой машины по стоящему автобусу не добавляет нарушение.
+          - Снижена нагрузка при подгрузке карты. Дальние машины отрисовываются упрощённо, а открытая карта рейса скрывает трёхмерную сцену.
+          NOTES
+          gh release create v1.6.2 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "НКЗ.ТРАНЗИТ v1.6.2" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
