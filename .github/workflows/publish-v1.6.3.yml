@@ -1,0 +1,37 @@
+name: Publish v1.6.3
+on:
+  push:
+    branches: [publish/v1.6.3]
+    paths: [.github/workflows/publish-v1.6.3.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 934ee75d7fc333950f0abead9a62a9a6207a86aa
+      BUILD_RUN: '53129000502'
+      ARTIFACT: '18397995092'
+      ARTIFACT_DIGEST: 4c79d511fbe15ee1867083af8885c408f78849a7765c2c7ce58323c58dc61aed
+    steps:
+      - name: Verify and publish the Windows x64 build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$ARTIFACT_DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - В основном и совместимом шейдерах города исправлено имя переменной, которое конфликтовало со служебным словом GLSL при включённом расширении тесселяции. Сведения о драйвере и результат компиляции записываются при запуске в `%TEMP%\NKZ-Transit-graphics.log`.
+          - Диспетчерская показывает трёхмерные игровые модели всех 23 автобусов и маршруток, включая сочленённые.
+          - Автобус быстрее реагирует на руль и поворачивает круче на малой скорости. Ограничение на высокой скорости сохранено.
+          NOTES
+          gh release create v1.6.3 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "НКЗ.ТРАНЗИТ v1.6.3" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
