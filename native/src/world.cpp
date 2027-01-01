@@ -98,7 +98,7 @@ uniform float shadows;
 uniform int roadPaint;
 uniform vec4 daylight;
 uniform int lampCount;
-uniform vec4 streetLights[14];
+uniform vec4 streetLights[22];
 uniform int luminous;
 uniform int litWindows;
 uniform vec4 busPose[2];
@@ -261,7 +261,7 @@ void main(){
     for(int i=0;i<lampCount;++i) {
         vec3 delta=streetLights[i].xyz-worldPos;
         float distance2=dot(delta,delta);
-        float light=(1.-smoothstep(20.,290.,distance2))*streetLights[i].w;
+        float light=(1.-smoothstep(32.,620.,distance2))*streetLights[i].w;
         colorLinear+=base*light*(.28+.72*max(0.,dot(n,normalize(delta))))*vec3(.92,.62,.34);
     }
     if(litWindows==1&&groundTile.z<=0.&&dark+evening>0.) {
@@ -306,7 +306,7 @@ uniform float tick;
 uniform int roadPaint;
 uniform vec4 daylight;
 uniform int lampCount;
-uniform vec4 streetLights[14];
+uniform vec4 streetLights[22];
 uniform int luminous;
 uniform int litWindows;
 out vec4 finalColor;
@@ -346,7 +346,7 @@ void main(){
     vec3 lit=texel.rgb*(lighting*mood*(1.-rainfall*.30)+beam*vec3(.82,.71,.53)*(1.+dark*1.4));
     for(int i=0;i<lampCount;++i) {
         vec3 toLamp=streetLights[i].xyz-worldPos;
-        float pool=(1.0-smoothstep(20.,290.,dot(toLamp,toLamp)))*streetLights[i].w;
+        float pool=(1.0-smoothstep(32.,620.,dot(toLamp,toLamp)))*streetLights[i].w;
         lit+=texel.rgb*pool*vec3(.85,.58,.34);
     }
     if(litWindows==1&&groundTile.z<=0.0&&dark+evening>0.0) {
@@ -1312,11 +1312,18 @@ struct World::Data {
                 const Point end=i+1<points.size()?paintJoin(direction,unit(points[i+1]-b)):normal;
                 for(float side:{-edge,edge})
                     terrainPaint(out,extent,a+begin*side,b+end*side,begin*paintHalfWidth,end*paintHalfWidth,edgePaint);
-                paintDashes(0.f,distance,at,[&](float from,float to) {
-                    const Point fromSide=(from<.001f?begin:normal)*paintHalfWidth;
-                    const Point toSide=(to>distance-.001f?end:normal)*paintHalfWidth;
-                    terrainPaint(out,extent,a+direction*from,a+direction*to,fromSide,toSide,lanePaint);
-                });
+                const bool wide=lanesPerDirection(road->kind)==2;
+                if(wide)for(float side:{-.15f,.15f})
+                    terrainPaint(out,extent,a+begin*side,b+end*side,begin*paintHalfWidth,end*paintHalfWidth,edgePaint);
+                for(int line=0;line<(wide?2:1);++line) {
+                    const float offset=wide?laneWidth(road->kind)*(line?1.f:-1.f):0.f;
+                    paintDashes(0.f,distance,at,[&](float from,float to) {
+                        const Point fromSide=from<.001f?begin:normal;
+                        const Point toSide=to>distance-.001f?end:normal;
+                        terrainPaint(out,extent,a+direction*from+fromSide*offset,b+direction*(to-distance)+toSide*offset,
+                                     fromSide*paintHalfWidth,toSide*paintHalfWidth,lanePaint);
+                    });
+                }
             }
         }
         for(const auto* crossing:cell.props) {
@@ -1508,7 +1515,12 @@ struct World::Data {
                         stripe(b,limit,(width-.46f)*side,edgePaint);
                         if(f.detail)roadStrip(batch[Concrete],a,c,.097f,.097f,(width+1.40f)*side,{150,154,158,255},floor+.105f,f,4);
                     }
-                    paintDashes(b,limit,pathAt,[&](float from,float to){stripe(from,to,0.f,lanePaint);});
+                    if(lanesPerDirection(kind)==2){
+                        for(float side:{-1.f,1.f}){
+                            stripe(b,limit,side*.15f,edgePaint);
+                            paintDashes(b,limit,pathAt,[&](float from,float to){stripe(from,to,laneWidth(kind)*side,lanePaint);});
+                        }
+                    } else paintDashes(b,limit,pathAt,[&](float from,float to){stripe(from,to,0.f,lanePaint);});
                 }
                 if(kind==6)for(float side:{-.73f,.73f})
                     roadStrip(batch[Plain],a,c,.06f,.06f,side,{123,120,112,255},floor+.065f,f,1);
@@ -1701,7 +1713,12 @@ struct World::Data {
                         const Point direction=(next-a)*(1/distance);
                         for(float at=23;at<distance;at+=43) {
                             const Point lamp=a+direction*at+rightOf(direction)*(roadW[road->kind]*.5f+1.15f);
-                            if(b.contains(lamp)&&std::none_of(c.props.begin(),c.props.end(),[&](const Feature* shape) {
+                            if(b.contains(lamp)&&std::none_of(roads.begin(),roads.end(),[&](const Feature* other) {
+                                const auto area=other->bounds;
+                                return other->kind>=1&&other->kind<=5&&
+                                    Bounds{area.left-9,area.top-9,area.right+9,area.bottom+9}.contains(lamp)&&
+                                    distanceToRoad(lamp,*other)<roadW[other->kind]*.5f+.45f;
+                            })&&std::none_of(c.props.begin(),c.props.end(),[&](const Feature* shape) {
                                 return shape->kind==1&&length(shape->points.front()-lamp)<24.f;
                             }))streetLamp(batch,result.lamps,lamp,7.6f);
                         }
@@ -2175,7 +2192,14 @@ struct World::Data {
         const Surface metal=paint.b>paint.r+30?PaintBlue:PaintIvory;
         const float pitch=std::atan(slope);
         const float sine=std::sin(pitch),cosine=std::cos(pitch);
-        const auto tilt=MatrixRotateX(-pitch);
+        const float sideCos=std::cos(trip.roll),sideSin=std::sin(trip.roll);
+        const float lift=half*std::abs(sideSin)+std::max(0.f,-sideCos)*(h+.20f);
+        const auto tilt=MatrixMultiply(MatrixRotateZ(-trip.roll),MatrixRotateX(-pitch));
+        auto transform=[&](float x,float y,float z) {
+            const float across=x*sideCos-y*sideSin;
+            const float high=y*sideCos+x*sideSin;
+            return v3(position+r*across+f*(z*cosine-high*sine),floor+lift+high*cosine+z*sine);
+        };
         const auto& dents=cab?trip.dents:trip.tailDents;
         auto at=[&](float x,float height,float z) {
             const float side=std::abs(x)/half, end=std::abs(z)/nose;
@@ -2187,7 +2211,7 @@ struct World::Data {
                 const float damage=dents[z>0?2:3];
                 z-=std::copysign(damage*(.25f+.09f*std::sin(x*4.2f+height*2.8f)),z);
             }
-            return v3(position+r*x+f*(z*cosine-height*sine),floor+height*cosine+z*sine);
+            return transform(x,height,z);
         };
         auto part=[&](float x,float height,float z,Vector3 size,Color color,Surface mat=Plain,float rotation=0) {
             object(cube,mat,at(x,height,z),size,color,yaw,MatrixMultiply(MatrixRotateY(rotation),tilt));
@@ -2336,10 +2360,12 @@ struct World::Data {
             const Color amber{251,183,66,255};
             const auto count=trip.route.number.size();
             for(std::size_t i=0;i<count;i++) {
-                const int digit=trip.route.number[i]-'0';
-                if(digit<0||digit>9)continue;
+                const char symbol=trip.route.number[i];
+                const int digit=symbol-'0';
+                const char* pixels=symbol=='*'?"000101010101000":digit>=0&&digit<=9?digits[digit]:nullptr;
+                if(!pixels)continue;
                 const float start=-float(count-1)*.095f+i*.19f-.042f;
-                for(int row=0;row<5;row++)for(int col=0;col<3;col++)if(digits[digit][row*3+col]=='1')
+                for(int row=0;row<5;row++)for(int col=0;col<3;col++)if(pixels[row*3+col]=='1')
                     part((z>0?-1.f:1.f)*(start+col*.043f),height-row*.036f,z,{.028f,.029f,.022f},amber);
             }
         };
@@ -2362,7 +2388,10 @@ struct World::Data {
             }
         }
         if(!trip.falling)groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
-        if(tail)smoke(position-f*(nose*.72f),floor+h*.62f,trip.damage,f*trip.signedSpeed());
+        if(tail) {
+            const auto outlet=transform(0.f,h*.62f,-nose*.72f);
+            smoke({outlet.x,outlet.z},outlet.y,trip.damage,f*trip.signedSpeed());
+        }
     }
     void bus(const Trip& trip) {
         const auto id=std::size_t(&trip.bus-buses.data());
@@ -2402,9 +2431,14 @@ struct World::Data {
             const float t=i/8.f;
             const auto at=rearEnd+(frontEnd-rearEnd)*t;
             const float y=std::lerp(hitchHeight-.36f*tailSlope,hitchHeight+.42f*frontSlope,t);
-            block(v3(at,y+bus.height*.577f),
+            const float center=bus.height*.577f;
+            const float cs=std::cos(trip.roll),sn=std::sin(trip.roll);
+            const float lift=bus.width*.5f*std::abs(sn)+std::max(0.f,-cs)*(bus.height+.20f);
+            const float yaw=trip.trailerYaw+yawChange*t;
+            const auto side=rightOf({std::sin(yaw),std::cos(yaw)});
+            object(cube,Plain,v3(at-side*(center*sn),y+lift+center*cs),
                 {bus.width*(i%2?.878f:.919f),bus.height*.774f,.11f},
-                i%2?Color{43,49,53,255}:Color{57,63,69,255},Plain,trip.trailerYaw+yawChange*t);
+                i%2?Color{43,49,53,255}:Color{57,63,69,255},yaw,MatrixRotateZ(-trip.roll));
         }
     }
 
@@ -2528,36 +2562,43 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.headLampUniform,&lamp,SHADER_UNIFORM_VEC4);
     SetShaderValue(d.shader,d.lampDirectionUniform,&forward,SHADER_UNIFORM_VEC2);
     SetShaderValue(d.shader,d.rainUniform,&rain,SHADER_UNIFORM_FLOAT);
-    std::array<Vector4,14> lights{};
-    int lightCount=0;
-    if(phase!=DayPhase::Day) {
-        const auto eye=Point{d.camera.position.x,d.camera.position.z};
-        struct LocalLamp {float range;Vector4 position;};
-        std::vector<LocalLamp> nearby;
-        const float strength=phase==DayPhase::Night?1.18f:.43f;
-        for(const auto& [key,chunk]:d.chunks) {
-            const Point offset{(chunk.x+.5f)*tileSize-eye.x,(chunk.z+.5f)*tileSize-eye.z};
-            if(length(offset)>295.f)continue;
-            for(const auto& light:chunk.lamps) {
-                const Point delta{light.x-eye.x,light.z-eye.z};
-                const float range=length(delta);
-                if(range<116.f&&dot(delta,view)>-18.f)nearby.push_back({range,{light.x,light.y,light.z,strength}});
-            }
-        }
-        for(const auto& car:traffic.all()) {
-            if(car.detached)continue;
-            const Point direction{std::sin(car.yaw),std::cos(car.yaw)};
-            const Point beam=car.position+direction*(vehicleSpec(car.kind).length*.5f+6.f);
-            const float range=length(beam-eye);
-            if(range<67.f)nearby.push_back({range+12.f,{beam.x,d.drivingY(car.position)+1.2f,beam.z,strength*.43f}});
-        }
-        lightCount=int(std::min(lights.size(),nearby.size()));
-        std::partial_sort(nearby.begin(),nearby.begin()+lightCount,nearby.end(),
-                          [](const LocalLamp& a,const LocalLamp& b){return a.range<b.range;});
-        for(int i=0;i<lightCount;++i)lights[i]=nearby[i].position;
+    const float strength=phase==DayPhase::Night?1.18f: .43f;
+    struct LocalLamp {float range;Vector4 position;};
+    std::vector<LocalLamp> nearby;
+    nearby.reserve(144);
+    std::array<Vector4,22> lights{};
+    std::vector<Vector4> movingLights;
+    if(phase!=DayPhase::Day)for(const auto& car:traffic.all()) {
+        if(car.detached)continue;
+        const Point direction{std::sin(car.yaw),std::cos(car.yaw)};
+        const auto beam=car.position+direction*(vehicleSpec(car.kind).length*.5f+6.f);
+        movingLights.push_back({beam.x,d.drivingY(car.position)+1.2f,beam.z,strength*.34f});
     }
-    SetShaderValue(d.shader,d.lampCountUniform,&lightCount,SHADER_UNIFORM_INT);
-    if(lightCount)SetShaderValueV(d.shader,d.lightsUniform,lights.data(),SHADER_UNIFORM_VEC4,lightCount);
+    const auto lightArea=[&](Point center,float halfSize) {
+        nearby.clear();
+        if(phase!=DayPhase::Day) {
+            const float reach=halfSize+27.f;
+            const auto consider=[&](Vector4 light,float bias) {
+                const Point offset{light.x-center.x,light.z-center.z};
+                const Point edge{std::max(0.f,std::abs(offset.x)-halfSize),std::max(0.f,std::abs(offset.z)-halfSize)};
+                if(length(edge)<26.f)nearby.push_back({length(edge)*3.f+length(offset)*.12f+bias,light});
+            };
+            for(int x=tile(center.x-reach);x<=tile(center.x+reach);++x)
+                for(int z=tile(center.z-reach);z<=tile(center.z+reach);++z) {
+                    const auto cell=d.chunks.find(tileKey(x,z));
+                    if(cell==d.chunks.end())continue;
+                    for(const auto& light:cell->second.lamps)
+                        consider({light.x,light.y,light.z,strength},0.f);
+                }
+            for(const auto& light:movingLights)consider(light,3.f);
+        }
+        const int count=int(std::min(lights.size(),nearby.size()));
+        std::partial_sort(nearby.begin(),nearby.begin()+count,nearby.end(),
+                          [](const LocalLamp& a,const LocalLamp& b){return a.range<b.range;});
+        for(int i=0;i<count;++i)lights[i]=nearby[i].position;
+        SetShaderValue(d.shader,d.lampCountUniform,&count,SHADER_UNIFORM_INT);
+        if(count)SetShaderValueV(d.shader,d.lightsUniform,lights.data(),SHADER_UNIFORM_VEC4,count);
+    };
 
     const auto tail=trip.trailerPosition();
     const Vector4 poses[]={{p.x,p.z,forward.x,forward.z},
@@ -2575,25 +2616,28 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         const Point offset{(chunk.x+.5f)*tileSize-p.x,(chunk.z+.5f)*tileSize-p.z};
         return length(offset)<=viewDistance+tileSize*.58f&&dot(offset,view)>=-tileSize*1.48f;
     };
+    const Vector3 solid{};
+    const float still=0.f;
     for(auto& [key,chunk]:d.chunks) {
         if(!visible(chunk))continue;
+        const Point center{(chunk.x+.5f)*tileSize,(chunk.z+.5f)*tileSize};
+        lightArea(center,tileSize*.5f);
         const Vector3 groundInfo{chunk.x*tileSize,chunk.z*tileSize,1.f/tileSize};
+        d.finish(Grass);
+        SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
         SetShaderValue(d.shader,d.groundUniform,&groundInfo,SHADER_UNIFORM_VEC3);
         SetMaterialTexture(&d.ground,MATERIAL_MAP_DIFFUSE,chunk.ground);
         DrawMesh(chunk.meshes[Grass],d.ground,MatrixIdentity());
-    }
-    const Vector3 solid{};
-    SetShaderValue(d.shader,d.groundUniform,&solid,SHADER_UNIFORM_VEC3);
-    for(int i=0;i<SurfaceCount;i++) {
-        if(i==Grass||(i==Luminous&&phase==DayPhase::Day))continue;
-        d.finish(static_cast<Surface>(i));
-        const float water=i==Water?1.f:0.f;
-        SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
-        for(auto& [key,chunk]:d.chunks) {
-            if(chunk.meshes[i].vertexCount&&visible(chunk))DrawMesh(chunk.meshes[i],d.surface[i],MatrixIdentity());
+        SetShaderValue(d.shader,d.groundUniform,&solid,SHADER_UNIFORM_VEC3);
+        for(int i=0;i<SurfaceCount;++i) {
+            if(i==Grass||(i==Luminous&&phase==DayPhase::Day)||!chunk.meshes[i].vertexCount)continue;
+            d.finish(static_cast<Surface>(i));
+            const float water=i==Water?1.f:0.f;
+            SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
+            DrawMesh(chunk.meshes[i],d.surface[i],MatrixIdentity());
         }
     }
-    const float still=0;
+    lightArea(p,67.f);
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     const auto* officer=traffic.officer();
     for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))

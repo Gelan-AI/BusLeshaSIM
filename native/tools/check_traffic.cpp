@@ -89,6 +89,43 @@ int main(int argc,char** argv) {
     Route straight;
     straight.number="66";straight.shape={{0,-340},{0,1600}};straight.distances={0.f,1940.f};
     straight.stops={{"A",0,{0,-340},{-6,-340}},{"B",1940,{0,1600},{-6,1600}}};
+    {
+        checkpoint.localRoads[0].kind=4;
+        Traffic multiLane(checkpoint,straight);
+        for(int direction:{-1,1}) {
+            std::array<int,2> counts{};
+            for(const auto& car:multiLane.all())if(car.direction==direction) {
+                assert(car.position.x*direction<0.f);
+                const int lane=int(std::abs(car.position.x)/laneWidth(4));
+                assert(lane>=0&&lane<2);
+                ++counts[lane];
+            }
+            assert(counts[0]>0&&counts[1]>0);
+        }
+        checkpoint.localRoads[0].kind=3;
+        Traffic test(checkpoint,straight);
+        Trip waiting(straight,buses[0]);
+        auto& trailing=const_cast<Vehicle&>(test.all()[0]);
+        trailing.speed=trailing.wanted=39.f;
+        waiting.position=trailing.position+Point{0.f,75.f};
+        waiting.progress=trailing.progress+75.f;
+        for(int i=0;i<360;++i)test.update(waiting,.02f);
+        assert(test.latestCrash().id==0&&test.violations()==0);
+        assert(std::any_of(test.all().begin(),test.all().end(),[&](const Vehicle& v) {
+            return v.audioId==1&&v.speed<.3f&&length(v.position-waiting.position)>8.f;
+        }));
+        Traffic wreck(checkpoint,straight);
+        Trip hitting(straight,buses[0]);
+        auto& stopped=const_cast<Vehicle&>(wreck.all()[0]);
+        stopped.detached=true;
+        stopped.speed=0.f;
+        hitting.speed=11.f;
+        hitting.position=stopped.position-Point{0.f,vehicleSpec(stopped.kind).length*.5f+hitting.bus.length*.43f};
+        hitting.progress=stopped.progress-8.f;
+        wreck.update(hitting,.015f);
+        assert(wreck.latestCrash().id==1&&hitting.damage>0.f&&wreck.violations()==0);
+        std::cout<<"Two lanes in both directions, emergency braking and wrecks without citations passed\n";
+    }
     Traffic patrol(checkpoint,straight);
     Trip driver(straight,buses[0]);
     assert(patrol.crossings().size()==1&&patrol.crossings().front().controlled);
@@ -100,6 +137,7 @@ int main(int argc,char** argv) {
     driver.position={-1.6f,134.f};driver.progress=474.f;driver.speed=0.f;
     for(int i=0;i<1100;++i){driver.speed=0.f;patrol.update(driver,.03f);}
     assert(patrol.police()==Traffic::Police::Following&&patrol.officer()==nullptr&&patrol.tickets()==0);
+    assert(patrol.latestCrash().id==0);
     driver.position={-6.1f,139.f};driver.progress=479.f;
     bool walking=false,writing=false,returning=false;
     for(int i=0;i<1800&&patrol.police()!=Traffic::Police::None;++i) {

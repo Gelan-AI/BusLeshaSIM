@@ -16,6 +16,7 @@ struct Vehicle {
     Point position{}, slide{}, momentum{};
     float yaw{}, speed{}, progress{}, wanted{}, spin{}, damage{}, spinVelocity{};
     float roll{}, rollSpeed{}, detachedTime{}, hornTime{}, hornCooldown{}, waitBehind{};
+    float laneOffset{};
     std::array<float,4> dents{};
     bool detached{};
     unsigned audioId{};
@@ -96,7 +97,7 @@ private:
     const Route& route_;
     std::vector<Vehicle> vehicles;
     std::unordered_map<std::uint64_t,std::vector<const Feature*>> staticCells;
-    struct WalkSpan { Point a,b; float halfWidth{}; };
+    struct WalkSpan { Point a,b; float halfWidth{}; int kind{}; bool elevated{}; };
     struct StreetCell { std::vector<WalkSpan> roads, paths; };
     std::unordered_map<std::uint64_t,StreetCell> pedestrianCells;
     std::vector<const Feature*> crossingRoads;
@@ -113,6 +114,7 @@ private:
     void updatePeople(const Trip& trip,float dt);
     void spawnPedestrians(const Trip& trip);
     bool clearFootpath(Point a,Point b) const;
+    int roadKind(Point p,Point tangent) const;
     std::uint32_t pattern{};
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};
@@ -123,7 +125,7 @@ private:
         Point busPosition{};
         unsigned patrol{};
         int next{},last{};
-        float paperwork{};
+        float paperwork{},walkingSpeed{1.8f};
         bool returning{};
     };
     std::optional<Inspection> inspection;
@@ -131,9 +133,9 @@ private:
     unsigned serial{};
     void seedTraffic(float progress);
     float random();
-    void spawn(float progress,int direction);
+    void spawn(float progress,int direction,const Trip* avoid=nullptr);
     void spawnCrossing(const Trip& trip);
-    void position(Vehicle& car) const;
+    void position(Vehicle& car,float dt=0.f) const;
     void move(Vehicle& car,const Trip& trip,float dt);
     void patrol(const Trip& trip,float dt);
     std::optional<Point> roadside(const Trip& trip) const;

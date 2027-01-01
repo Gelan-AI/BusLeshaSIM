@@ -127,7 +127,6 @@
 5-я ферма	voice-route-00.wav
 6-й км	voice-route-01.wav
 Алюминиевый завод	voice-route-02.wav
-Баки	voice-route-03.wav
 Водная	voice-route-04.wav
 Гаражи (Улица Лизы Чайкиной)	voice-route-05.wav
 ДОЗ (по требованию)	voice-route-06.wav
@@ -195,3 +194,144 @@
 Центральная	voice-network-47.wav
 Школа №36	voice-network-48.wav
 Школа №8	voice-network-49.wav
+1 Мая	voice-city-00.wav
+1-я школа	voice-city-01.wav
+12-я Школа	voice-city-02.wav
+13-й микрорайон	voice-city-03.wav
+14-й квартал	voice-city-04.wav
+20-й квартал	voice-city-05.wav
+29-я больница	voice-city-06.wav
+3-е городское отделение полиции	voice-city-07.wav
+40 лет Октября	voice-city-08.wav
+5-я больница	voice-city-09.wav
+8-я проходная	voice-city-10.wav
+9-й квартал	voice-city-11.wav
+АБК	voice-city-12.wav
+АЗС	voice-city-13.wav
+Абагур Лесной	voice-city-14.wav
+Абагуровское кладбище	voice-city-15.wav
+Авиаторов	voice-city-16.wav
+Автодорожная улица	voice-city-17.wav
+Автодром	voice-city-18.wav
+Администрация города	voice-city-19.wav
+БЦ "Сити"	voice-city-20.wav
+Берёзовая роща	voice-city-21.wav
+Библиотека имени Лихачёва	voice-city-22.wav
+Больница № 11	voice-city-23.wav
+Бунгур	voice-city-24.wav
+Варшавская	voice-city-25.wav
+Вокзал (платформа № 11)	voice-city-26.wav
+Вокзальная площадь (платформа № 13)	voice-city-27.wav
+Горбольница №2	voice-city-28.wav
+Горноспасательная	voice-city-29.wav
+ДК им. Дзержинского	voice-city-30.wav
+ДОСААФ	voice-city-31.wav
+Дом Рыбака	voice-city-32.wav
+Дом ветеранов	voice-city-33.wav
+Ж/Д Вокзал (Ильинская)	voice-city-34.wav
+Ж/д больница	voice-city-35.wav
+Железнодорожный переезд	voice-city-36.wav
+ЗАГС	voice-city-37.wav
+ЗЖБК	voice-city-38.wav
+Завод Металлоизделий	voice-city-39.wav
+Зарубина Гора	voice-city-40.wav
+Звездова	voice-city-41.wav
+Земнухова	voice-city-42.wav
+Зыряновские сады	voice-city-43.wav
+Индустриальный техникум	voice-city-44.wav
+Кафе "Метелица"	voice-city-45.wav
+Коммунарка	voice-city-46.wav
+Космонавтов	voice-city-47.wav
+Космос	voice-city-48.wav
+Красилова	voice-city-49.wav
+Кузедеевский разъезд	voice-city-50.wav
+Кузнецкстроевский проспект	voice-city-51.wav
+Куйбышева	voice-city-52.wav
+Кутузова	voice-city-53.wav
+Лицей	voice-city-54.wav
+Лицей №112	voice-city-55.wav
+Лобачевского	voice-city-56.wav
+Лыжная база	voice-city-57.wav
+МЖК	voice-city-58.wav
+Магазин "Акварель"	voice-city-59.wav
+Магазин "Гулливер"	voice-city-60.wav
+Магазин №10	voice-city-61.wav
+Магазин №43	voice-city-62.wav
+Мира	voice-city-63.wav
+Молодость Запсиба	voice-city-64.wav
+НДРСУ	voice-city-65.wav
+НЗМЗ	voice-city-66.wav
+Набережная (ул. Транспортная)	voice-city-67.wav
+Насосная	voice-city-68.wav
+Новосёл	voice-city-69.wav
+Новосёлов	voice-city-70.wav
+Ноградская улица	voice-city-71.wav
+Океан	voice-city-72.wav
+Олимп	voice-city-73.wav
+Пансионат "Озёрный"	voice-city-74.wav
+Педакадемия	voice-city-75.wav
+Переезд	voice-city-76.wav
+Площадь защитников Донбасса	voice-city-77.wav
+Поликлиника	voice-city-78.wav
+Посёлок Мир	voice-city-79.wav
+Посёлок Притомский	voice-city-80.wav
+Посёлок Таёжный	voice-city-81.wav
+Причал	voice-city-82.wav
+Проспект Авиаторов	voice-city-83.wav
+Проспект Ермакова	voice-city-84.wav
+Проспект Запсибовцев	voice-city-85.wav
+Редаково	voice-city-86.wav
+Редаковское кладбище	voice-city-87.wav
+Рокосcовского	voice-city-88.wav
+Садовое общество "Солнечный"	voice-city-89.wav
+Садовое общество "Стройиндустрия"	voice-city-90.wav
+Сады (Абагур-Лесной)	voice-city-91.wav
+Сады Редаково	voice-city-92.wav
+Сквер 65 лет Победы	voice-city-93.wav
+Сквер Косилова	voice-city-94.wav
+Спортивная	voice-city-95.wav
+Стадион (Абагур-Лесной)	voice-city-96.wav
+Столовая	voice-city-97.wav
+Стройгруппа	voice-city-98.wav
+ТРЦ Планета	voice-city-99.wav
+ТЦ "Восток"	voice-city-100.wav
+ТЦ "Глобус"	voice-city-101.wav
+ТЦ "Лента"	voice-city-102.wav
+ТЦ "Ника"	voice-city-103.wav
+ТЦ Заря	voice-city-104.wav
+ТЦ Лента (ул. Хлебозаводская)	voice-city-105.wav
+Таксопарк	voice-city-106.wav
+Телецентр	voice-city-107.wav
+Томусинская улица	voice-city-108.wav
+Точилино	voice-city-109.wav
+Транспортная	voice-city-110.wav
+Уклоны	voice-city-111.wav
+Улица Гончарова	voice-city-112.wav
+Улица Грдины	voice-city-113.wav
+Улица Звездова	voice-city-114.wav
+Улица Косилова	voice-city-115.wav
+Улица Литейная	voice-city-116.wav
+Улица Ломоносова	voice-city-117.wav
+Улица Новосёлов	voice-city-118.wav
+Улица Павловского	voice-city-119.wav
+Улица Рокосcовского	voice-city-120.wav
+Фабрика "Знамя"	voice-city-121.wav
+Храм Иоанна Воина	voice-city-122.wav
+Художественная школа	voice-city-123.wav
+ЦУМ	voice-city-124.wav
+Центр	voice-city-125.wav
+Челюскина	voice-city-126.wav
+Шахта "Абашевская"	voice-city-127.wav
+Шахта "Нагорная"	voice-city-128.wav
+Школа	voice-city-129.wav
+Школа (Абагур-Лесной)	voice-city-130.wav
+Школа № 14	voice-city-131.wav
+Школа № 19	voice-city-132.wav
+Школа № 46	voice-city-133.wav
+Школа № 56	voice-city-134.wav
+Школа №14	voice-city-135.wav
+Школа №23	voice-city-136.wav
+Школа №53	voice-city-137.wav
+проспект Советской Армии	voice-city-138.wav
+с/о "Жемчужина"	voice-city-139.wav
+с/о Приозёрное (Баки)	voice-city-140.wav

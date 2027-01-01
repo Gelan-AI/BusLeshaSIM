@@ -1,6 +1,7 @@
 """Combine the OSM map, official stop coordinates and Terrarium height tiles."""
 from collections import Counter, defaultdict
 from bisect import bisect_left
+import gzip
 import json
 import math
 from pathlib import Path
@@ -147,7 +148,11 @@ def buildings(detailed, files):
         return None
 
     for path in files:
-        root = ET.parse(path).getroot()
+        if path.suffix=='.gz':
+            with gzip.open(path) as source:
+                root=ET.parse(source).getroot()
+        else:
+            root=ET.parse(path).getroot()
         box = root.find('bounds')
         if box is None:
             continue
@@ -281,10 +286,10 @@ def buildings(detailed, files):
 
 
 class RoadGrid:
-    def __init__(self, roads):
+    def __init__(self, roads, include_bridges=False):
         self.data = defaultdict(list)
         for kind, bridge, _, path in roads:
-            if 1 <= kind <= 5 and not bridge:
+            if 1 <= kind <= 5 and (not bridge or include_bridges):
                 for a, b in zip(path, path[1:]):
                     self.add(kind, a, b)
 
@@ -327,6 +332,28 @@ def additional_streets(streets, road_grid):
                 continue
             road_grid.add(kind,a,b)
             yield kind, 0, bounds([a,b]), [a,b]
+
+def clear_street_lamps(props, grid):
+    def clearance(point):
+        return min((distance-ROAD_WIDTH[kind]*.5 for kind, _, distance, _, _ in grid.nearby(point, 11)),
+                   default=12)
+
+    for kind, detail, height, points in props:
+        if kind != 1 or clearance(points[0]) >= .5:
+            yield kind, detail, height, points
+            continue
+        point = points[0]
+        closest = min(grid.nearby(point, 11), key=lambda road: road[2])
+        road, (x,z), _, (dx,dz), span = closest
+        length = math.sqrt(span)
+        edge = ROAD_WIDTH[road]*.5+.85
+        candidates = [
+            (x+(side*dz*(edge+extra)+dx*along)/length, z+(-side*dx*(edge+extra)+dz*along)/length)
+            for side in (-1,1) for extra in (0,1.5,3.0) for along in (0,-3,3,-6,6)
+        ]
+        safe = [candidate for candidate in candidates if clearance(candidate) >= .5]
+        if safe:
+            yield kind, detail, height, [min(safe, key=lambda candidate: math.dist(point,candidate))]
 
 
 def adjust_platforms(routes, grid):
@@ -448,11 +475,13 @@ def main():
     w.values(str(len(data))+'h', *data)
     shape = lambda raw: [(k, 0, 0, pts) for k, _, pts in raw]
     road = lambda raw: [(k, b, 0, pts) for k, b, _, pts in raw]
+    osm=inputs/'osm'
     exact, props, named_places, walkways, grounds, streets = buildings(
-        detail['buildings'], sorted((inputs / 'osm').glob('*.osm')))
+        detail['buildings'], sorted([*osm.glob('*.osm'),*osm.glob('*.osm.gz')]))
     additions=list(additional_streets(streets,RoadGrid(detail['roads'])))
     road_grid=RoadGrid(detail['roads']+additions+overview['roads'])
     adjust_platforms(routes,road_grid)
+    props=list(clear_street_lamps(props,RoadGrid(detail['roads']+additions+overview['roads'],include_bridges=True)))
     for features in [shape(overview['land']), shape(overview['water']), road(overview['roads']),
                      shape(detail['land']), shape(detail['water']), road(detail['roads']), exact, props]:
         w.layer(features)

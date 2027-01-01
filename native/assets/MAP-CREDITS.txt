@@ -5,20 +5,51 @@ Roads, buildings, land use, water, walking paths and mapped street furniture
 Open Database License 1.0, https://www.openstreetmap.org/copyright
 The surveyed extracts and their bounding boxes are listed in native/data/osm-survey.tsv.
 
-Stops and their sequence from the published WikiRoutes directions
-https://wikiroutes.info/novokuznetsk?routes=15518
-https://wikiroutes.info/novokuznetsk?routes=15520
-https://wikiroutes.info/novokuznetsk?routes=15623
-https://wikiroutes.info/novokuznetsk?routes=68853
-https://wikiroutes.info/novokuznetsk?routes=34976
-https://wikiroutes.info/novokuznetsk?routes=68852
-https://wikiroutes.info/novokuznetsk?routes=15556
-https://wikiroutes.info/novokuznetsk?routes=15519
-https://wikiroutes.info/novokuznetsk?routes=68854
-https://wikiroutes.info/novokuznetsk?routes=15535
-https://wikiroutes.info/novokuznetsk?routes=68861
-https://wikiroutes.info/novokuznetsk?routes=68851
-The game uses OSRM-reconstructed geometry between published stops.
+Bus service and route variants verified against the municipal timetable:
+МБУ «ЕЦОПП» Новокузнецка, http://kuzgortrans.ru/rasp/1
+Stop coordinates and their sequence from the published WikiRoutes directions:
+2: https://wikiroutes.info/novokuznetsk?routes=34969
+3: https://wikiroutes.info/novokuznetsk?routes=15516
+4: https://wikiroutes.info/novokuznetsk?routes=15517
+5: https://wikiroutes.info/novokuznetsk?routes=15518
+6: https://wikiroutes.info/novokuznetsk?routes=15519
+7: https://wikiroutes.info/novokuznetsk?routes=15520
+8: https://wikiroutes.info/novokuznetsk?routes=15535
+11: https://wikiroutes.info/novokuznetsk?routes=17934
+12: https://wikiroutes.info/novokuznetsk?routes=15522
+13: https://wikiroutes.info/novokuznetsk?routes=15523
+17: https://wikiroutes.info/novokuznetsk?routes=68862
+19: https://wikiroutes.info/novokuznetsk?routes=15525
+23: https://wikiroutes.info/novokuznetsk?routes=68861
+25: https://wikiroutes.info/novokuznetsk?routes=68859
+25*: https://wikiroutes.info/novokuznetsk?routes=69040
+27: https://wikiroutes.info/novokuznetsk?routes=15642
+28: https://wikiroutes.info/novokuznetsk?routes=68858
+51: https://wikiroutes.info/novokuznetsk?routes=15531
+53: https://wikiroutes.info/novokuznetsk?routes=15534
+54: https://wikiroutes.info/novokuznetsk?routes=15536
+56: https://wikiroutes.info/novokuznetsk?routes=15538
+60: https://wikiroutes.info/novokuznetsk?routes=15643
+63: https://wikiroutes.info/novokuznetsk?routes=68856
+65: https://wikiroutes.info/novokuznetsk?routes=68857
+66: https://wikiroutes.info/novokuznetsk?routes=15556
+67: https://wikiroutes.info/novokuznetsk?routes=68854
+68: https://wikiroutes.info/novokuznetsk?routes=68855
+70: https://wikiroutes.info/novokuznetsk?routes=68853
+80: https://wikiroutes.info/novokuznetsk?routes=15564
+81: https://wikiroutes.info/novokuznetsk?routes=15566
+82: https://wikiroutes.info/novokuznetsk?routes=15572
+86: https://wikiroutes.info/novokuznetsk?routes=15580
+87: https://wikiroutes.info/novokuznetsk?routes=34976
+88: https://wikiroutes.info/novokuznetsk?routes=68852
+89: https://wikiroutes.info/novokuznetsk?routes=15581
+91: https://wikiroutes.info/novokuznetsk?routes=68851
+345: https://wikiroutes.info/novokuznetsk?routes=15623
+Stop references checked with public 2GIS listings:
+https://2gis.ru/novokuznetsk/route/845030520520812
+https://2gis.ru/novokuznetsk/station/845210909147443
+https://2gis.ru/novokuznetsk/station/70030077043409296
+The game reconstructs driving paths between the published stops using OpenStreetMap and OSRM.
 
 Elevation tiles from the publicly available Mapzen Terrain Tiles dataset.
 https://registry.opendata.aws/terrain-tiles/

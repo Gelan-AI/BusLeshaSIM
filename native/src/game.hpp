@@ -30,6 +30,8 @@ struct Feature {
     Bounds bounds{};
 };
 inline constexpr std::array<float,7> roadWidths{1.4f,5.4f,7.3f,9.3f,13.2f,16.3f,4.f};
+constexpr int lanesPerDirection(int kind) { return kind>=4&&kind<=5?2:1; }
+constexpr float laneWidth(int kind) { return roadWidths[kind]/(2.f*lanesPerDirection(kind)); }
 
 struct Stop {
     std::string name;
@@ -91,7 +93,7 @@ struct Bus {
 extern const std::array<Bus,11> buses;
 float frontDoorCenter(float cabLength);
 float frontDoorWidth(float cabLength);
-struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; };
+struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; float wet{}; };
 
 struct RiderWalk {
     Point inside, door, shelter, street, platform;
@@ -109,6 +111,8 @@ public:
     float yaw{}, trailerYaw{}, speed{}, steering{}, progress{}, elapsed{}, doorAnimation{};
     float damage{},shake{},collisionYaw{},routeOffset{};
     float lateralSpeed{},directionHold{},height{},verticalSpeed{};
+    float tireSlip{},roll{},rollSpeed{};
+    bool tipped{};
     bool elevated{},falling{},heightKnown{},headlights{},horn{};
     std::vector<RiderWalk> riders;
     std::array<float,4> dents{},tailDents{};
@@ -133,6 +137,7 @@ public:
     Point waitingRider(int i) const;
     float approachRemaining(int i) const;
     bool recover();
+    bool rightBus();
     void applyContact(Point correction,Point deltaV,float spin);
 private:
     Point lastProjection{};

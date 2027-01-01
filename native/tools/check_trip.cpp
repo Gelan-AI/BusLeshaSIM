@@ -11,8 +11,8 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==12&&buses.size()==11);
-    for (const char* number : {"8","23","66","67","91"})
+    assert(map.routes.size()==39&&buses.size()==11);
+    for (const char* number : {"2","8","23","25*","51*","59","66","67","82","91","345"})
         assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
     {
         Trip manual(map.routes.front(),buses[0]);
@@ -56,6 +56,30 @@ int main(int argc,char** argv) {
             assert(speedLimited.limit()>spec.topSpeed*.8f);
         }
         std::cout<<"Free driving, stationary steering, reverse and model-specific limits passed\n";
+    }
+
+    {
+        Trip dry(map.routes.front(),buses[0]),wet(map.routes.front(),buses[0]);
+        dry.speed=wet.speed=buses[0].topSpeed/3.6f;
+        dry.position=wet.position={0,0};
+        dry.yaw=wet.yaw=0.f;
+        float drySlide=0,wetSlide=0,maxLean=0;
+        for(int i=0;i<500;++i) {
+            const float steer=i<140?1.f:-1.f;
+            dry.update(.01f,{true,false,steer,false,0.f});
+            wet.update(.01f,{true,false,steer,false,1.f});
+            drySlide=std::max(drySlide,std::abs(dry.lateralSpeed));
+            wetSlide=std::max(wetSlide,std::abs(wet.lateralSpeed));
+            maxLean=std::max(maxLean,std::abs(dry.roll));
+            if(wet.tipped)break;
+        }
+        assert(wetSlide>drySlide&&maxLean>.10f&&!dry.tipped&&wet.tipped);
+        assert(!wet.atStop()&&!wet.doors&&wet.damage>.10f);
+        for(int i=0;i<500;++i)wet.update(.01f,{true,false,1.f,false,1.f});
+        assert(wet.tipped&&std::abs(wet.roll)>1.3f);
+        const auto location=wet.position;
+        assert(wet.rightBus()&&wet.roll==0.f&&!wet.tipped&&length(wet.position-location)<.001f);
+        std::cout<<"Dry and wet grip, side lift, rollover and on-site recovery passed\n";
     }
 
     std::size_t served=0,stops=0;

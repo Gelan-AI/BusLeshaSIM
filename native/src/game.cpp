@@ -177,7 +177,7 @@ float Trip::remaining() const {
     if(routeOffset>24)return length(position-stop().road);
     return stop().at-progress;
 }
-bool Trip::atStop() const { return !falling&&length(position-stop().road)<8.5f&&speed<.48f; }
+bool Trip::atStop() const { return !falling&&!tipped&&length(position-stop().road)<8.5f&&speed<.48f; }
 float Trip::limit() const { return (reverse?std::min(22.f,bus.topSpeed*.23f):bus.topSpeed)*(1-.16f*damage); }
 Point Trip::hitch() const { return position-headingVector(yaw)*(bus.cabLength()*.5f+.41f); }
 Point Trip::trailerPosition() const { return hitch()-headingVector(trailerYaw)*(bus.trailerLength()*.5f+.36f); }
@@ -242,17 +242,30 @@ bool Trip::recover() {
     lastProjection=position;
     speed=steering=collisionYaw=shake=routeOffset=0;
     slideVelocity={};lateralSpeed=directionHold=verticalSpeed=0;
+    roll=rollSpeed=tireSlip=0.f;
+    tipped=false;
     missed=reverse=heightKnown=elevated=falling=false;
+    return true;
+}
+bool Trip::rightBus() {
+    if(!tipped||falling)return false;
+    roll=rollSpeed=tireSlip=speed=lateralSpeed=collisionYaw=steering=directionHold=0.f;
+    slideVelocity={};
+    trailerYaw=yaw;
+    tipped=reverse=false;
     return true;
 }
 void Trip::applyContact(Point correction,Point deltaV,float spin) {
     const Point forward=headingVector(yaw);
     const auto along=dot(forward,deltaV);
-    if(!doors) speed=std::max(0.f,speed+along*(reverse?-1.f:1.f));
+    if(tipped)slideVelocity=slideVelocity+forward*along;
+    else if(!doors) speed=std::max(0.f,speed+along*(reverse?-1.f:1.f));
     else speed=0;
     position=position+correction;
     slideVelocity=slideVelocity+(deltaV-forward*along);
     collisionYaw=std::clamp(collisionYaw+spin*.42f,-.5f,.5f);
+    if(!falling&&tireSlip>.34f)
+        rollSpeed=std::clamp(rollSpeed-dot(rightOf(forward),deltaV)*.24f,-5.f,5.f);
 }
 void Trip::updateNavigation() {
     if(length(position-lastProjection)<1.5f)return;
@@ -270,7 +283,7 @@ void Trip::updateNavigation() {
     lastProjection=position;
 }
 void Trip::update(float dt,Inputs input) {
-    if(finished)return;
+    if(finished||dt<=0.f)return;
     elapsed+=dt;
     if(length(position-stop().road)<115.f)timeNearStop+=dt;
     shake*=std::exp(-dt*3.1f);
@@ -291,13 +304,33 @@ void Trip::update(float dt,Inputs input) {
     std::erase_if(riders,[&](const RiderWalk& rider) {
         return elapsed-rider.start>(rider.leaving?15.f:rider.duration);
     });
+    if(tipped) {
+        constexpr float quarterTurn=1.570796327f;
+        slideVelocity=slideVelocity*std::exp(-dt*1.25f);
+        position=position+slideVelocity*dt;
+        yaw=std::remainder(yaw+collisionYaw*dt,6.28318530718f);
+        trailerYaw=yaw;
+        collisionYaw*=std::exp(-dt*2.5f);
+        if(!falling) {
+            const float support=std::round(roll/quarterTurn)*quarterTurn;
+            rollSpeed=(rollSpeed-13.f*std::sin((roll-support)*2.f)*dt)*std::exp(-dt*2.2f);
+            roll=std::remainder(roll+rollSpeed*dt,6.28318530718f);
+            if(std::abs(roll-support)<.022f&&std::abs(rollSpeed)<.15f) {
+                roll=support;rollSpeed=0.f;
+                if(std::abs(roll)<.05f)tipped=false;
+            }
+        }
+        tireSlip=length(slideVelocity)>.7f?std::min(1.f,length(slideVelocity)*.12f):0.f;
+        updateNavigation();
+        return;
+    }
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
     collisionYaw*=std::exp(-dt*2.0f);
     const float topAngle=std::min(.83f,std::atan((bus.wheelbase*11.2f)/std::max(1.0f,speed*speed)));
     const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
     const float steeringRate=(std::abs(steerTarget)>.001f?3.6f:2.9f)*dt;
     steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
-    if(doors){speed=0;updateNavigation();return;}
+    if(doors){speed=0;tireSlip=roll=rollSpeed=0.f;updateNavigation();return;}
 
     const bool wantsReverse=input.reverseRequest&&!input.gas;
     const bool opposite=(reverse&&input.gas)||(!reverse&&wantsReverse);
@@ -311,16 +344,44 @@ void Trip::update(float dt,Inputs input) {
     const float motor=throttle&&!falling?bus.engine*(1-.18f*damage)*(reverse?.73f:1.26f):0.f;
     if(!falling)speed=std::clamp(speed+(motor-(braking?5.4f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
     if(throttle&&speed>.04f)parked=false;
-    if(speed<.015f&&length(slideVelocity)<.018f&&std::abs(lateralSpeed)<.018f){updateNavigation();return;}
-
     const auto oldHitch=hitch();
     const float travel=signedSpeed()*dt;
     const float curvature=std::tan(steering)/bus.wheelbase;
     const float demand=speed*speed*std::abs(curvature);
-    const float slip=(speed>12.f&&!falling?std::clamp((demand-5.0f)*.16f,0.f,.85f):0.f);
-    const float turn=((falling?0.f:signedSpeed()*curvature*(1.f-slip*.37f))+collisionYaw)*dt;
-    const float targetSlide=std::copysign(slip*speed*.36f,steering);
-    if(!falling)lateralSpeed=std::lerp(lateralSpeed,targetSlide,1-std::exp(-dt*(slip>0?2.3f:4.7f)));
+    const float wet=std::clamp(input.wet,0.f,1.f);
+    const float patches=.55f*std::sin(position.x*.068f+std::sin(position.z*.087f)*1.8f)+
+                        .45f*std::sin(position.z*.135f-position.x*.023f);
+    const float grip=6.9f-wet*(2.5f+.95f*patches+std::min(1.f,speed*.045f)*.66f);
+    const float overload=falling?0.f:std::max(0.f,demand-grip);
+    const float slipTarget=std::clamp(overload*.16f+std::abs(lateralSpeed)*.055f,0.f,1.f);
+    tireSlip=std::lerp(tireSlip,slipTarget,1.f-std::exp(-dt*(slipTarget>tireSlip?4.6f:3.2f)));
+    const float yawGrip=demand>grip?grip/demand:1.f;
+    const float turn=((falling?0.f:signedSpeed()*curvature*yawGrip)+collisionYaw)*dt;
+    const float targetSlide=std::copysign(std::min(.34f,overload*.046f)*speed,steering);
+    const float previousSlide=lateralSpeed;
+    if(!falling) {
+        const float build=overload>0.f?1.8f+wet*.6f:3.7f-wet*1.6f;
+        lateralSpeed=std::lerp(lateralSpeed,targetSlide,1.f-std::exp(-dt*build));
+        const float lateralForce=std::copysign(std::min(demand,grip),steering);
+        const float recovering=(previousSlide-lateralSpeed)/dt;
+        const float lean=std::clamp(lateralForce*.040f+recovering*.057f,-.82f,.82f);
+        rollSpeed+=(21.f*(lean-roll)-5.8f*rollSpeed)*dt;
+        roll+=rollSpeed*dt;
+        if(speed>13.f&&std::abs(roll)>.57f&&roll*rollSpeed>0.f&&
+           (tireSlip>.46f||std::abs(previousSlide)>3.6f)) {
+            tipped=true;
+            const auto forward=headingVector(yaw);
+            slideVelocity=slideVelocity+forward*signedSpeed()*.81f+rightOf(forward)*lateralSpeed;
+            roll=std::copysign(1.02f,roll);
+            rollSpeed=std::copysign(std::max(2.f,std::abs(rollSpeed)),roll);
+            damage=std::min(1.f,damage+.19f);
+            auto& dent=dents[roll>0?0:1];
+            dent=std::min(1.f,dent+.46f);
+            shake=1.f;
+            speed=lateralSpeed=0.f;
+            return;
+        }
+    }
     const auto backAxle=position+headingVector(yaw)*bus.rearAxle;
     position=backAxle+headingVector(yaw+turn*.5f)*travel+(slideVelocity+rightOf(headingVector(yaw))*lateralSpeed)*dt-headingVector(yaw+turn)*bus.rearAxle;
     yaw=std::remainder(yaw+turn,6.28318530718f);

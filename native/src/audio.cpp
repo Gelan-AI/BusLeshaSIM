@@ -101,11 +101,12 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool
         impactStrength=std::min(1.0f,.26f+hit.force*.075f);
     }
     const float speed=std::abs(trip->signedSpeed());
-    const float rolling=trip->falling?0.f:std::clamp(speed/17.f,0.f,1.f);
-    const float skidTarget=trip->falling?0.f:std::clamp((std::abs(trip->lateralSpeed)-.7f)/4.3f,0.f,1.f);
+    const float rolling=trip->falling||trip->tipped?0.f:std::clamp(speed/16.f,0.f,1.f);
+    const float skidTarget=trip->falling?0.f:std::clamp(trip->tireSlip*.66f+
+        (std::abs(trip->lateralSpeed)-.8f)*.13f,0.f,1.f);
     std::array<TrafficNoise,32> sources{};
     auto count=traffic?traffic->audible(trip->position,sources,listenerHeading):0u;
-    if(trip->horn&&count<sources.size())sources[count++]={.95f,0.f,304.f,0.f,0};
+    if(trip->horn&&count<sources.size())sources[count++]={1.12f,0.f,304.f,0.f,0};
     std::array<float,32> phase{};
     for(std::size_t i=0;i<count;++i)
         phase[i]=float(std::fmod(double(sampleClock)*sources[i].pitch/22050.,1.)*6.283185307+sources[i].phase);
@@ -120,14 +121,17 @@ void GameAudio::update(const Trip* trip,const Traffic* traffic,bool driving,bool
         noise=std::lerp(noise,random,.14f);
         tire=std::lerp(tire,random, .19f);
         filtered=std::lerp(filtered,random,.027f);
-        const float drive=(std::sin(crank)*.56f+std::sin(crank*2)*.24f+std::sin(hum)*.21f+filtered*.43f)*(630.f+speed*66.f);
+        const float drive=(std::sin(crank)*.56f+std::sin(crank*2)*.24f+std::sin(hum)*.21f+filtered*.43f)*(675.f+speed*77.f);
         rollingLow=std::lerp(rollingLow,random,.065f);
-        const float roadSound=rolling*(rollingLow*1050.f+(tire-rollingLow)*(470.f+rain*280.f));
+        const float roadSound=rolling*(rollingLow*1260.f+(tire-rollingLow)*(565.f+rain*310.f));
         skidLevel=std::lerp(skidLevel,skidTarget,skidTarget>skidLevel?.0008f:.00045f);
         skidTone=std::lerp(skidTone,random,.32f);
         skidSlow=std::lerp(skidSlow,skidTone,.16f);
-        skidPhase=std::fmod(skidPhase+wrapping*(610.f+390.f*skidLevel+skidTone*90.f)*sample,wrapping);
-        const float skidSound=skidLevel*((skidTone-skidSlow)*1550.f+std::sin(skidPhase)*320.f);
+        skidPhase=std::fmod(skidPhase+wrapping*(490.f+420.f*skidLevel+skidTone*105.f)*sample,wrapping);
+        const float scrape=std::max(0.f,(skidLevel-.37f)/.63f);
+        const float skidSound=skidLevel*((skidTone-skidSlow)*2080.f+std::sin(skidPhase)*245.f)+
+            scrape*(filtered*1740.f+(tire-rollingLow)*2860.f+
+                    std::sin(skidPhase*2.f)*(240.f+std::abs(skidSlow)*700.f))*(1.f-rain*.22f);
         const float impactAmplitude=impactStrength*impact*impact;
         const float crush=impactAmplitude*(filtered*23000.f+random*7700.f+std::sin(hum*1.31f)*4900.f);
         const float doors=air*((random-old)*1000.f+filtered*2400.f);

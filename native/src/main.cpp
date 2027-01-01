@@ -285,9 +285,11 @@ class Game {
     std::unique_ptr<Trip> trip;
     std::unique_ptr<Traffic> traffic;
     int selected=0,model=0,scroll=0,routeScroll=0;
+    std::string routeSearch;
+    bool editingRouteSearch=false;
     DayPhase phase=DayPhase::Day;
     bool stopList=false,highGraphics=true,mouseLook=false,cursorCaptured=false;
-    bool toggleFullscreen=false;
+    bool toggleFullscreen=false,wasTipped=false;
     Point navigator{1e6f,1e6f};
     int lastArrival=-1;
     unsigned notedViolations{},seenTickets{};
@@ -326,7 +328,9 @@ public:
         }
         minimap=LoadRenderTexture(384,290);
         SetTextureFilter(minimap.texture,TEXTURE_FILTER_BILINEAR);
-        mapView.fit(0);
+        const auto initial=std::find_if(map.routes.begin(),map.routes.end(),[](const Route& route){return route.number=="5";});
+        selected=initial==map.routes.end()?0:int(initial-map.routes.begin());
+        mapView.fit(selected);
     }
     ~Game(){
         for(auto& t:pictures)if(t.id)UnloadTexture(t);
@@ -347,6 +351,7 @@ public:
         nextWeather=float(GetRandomValue(100,260));previousPolice=Traffic::Police::None;
         audio.reset();
         audio.message("@welcome");
+        wasTipped=false;
         world.resetCamera();toastTime=0;navigator={1e6f,1e6f};
     }
     void select(int route) {
@@ -408,6 +413,7 @@ public:
         if(pressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
         if(pressed(KEY_TAB))mouseLook=!mouseLook;
         if(pressed(KEY_E))operateDoors();
+        if(pressed(KEY_R)&&trip->rightBus())say("Автобус поставлен на колёса");
         if(pressed(KEY_C))world.changeCamera();
         if(pressed(KEY_F)) {
             trip->headlights=!trip->headlights;
@@ -446,8 +452,6 @@ public:
         if(screen==Screen::Trip&&trip){
             const bool forward=IsKeyDown(KEY_W)||IsKeyDown(KEY_UP);
             const bool back=IsKeyDown(KEY_S)||IsKeyDown(KEY_DOWN);
-            const Inputs input{forward,forward&&back,
-                float(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT))-float(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT)),back};
             trip->horn=IsKeyDown(KEY_SPACE);
             weatherTime+=dt;
             rainClock+=dt;
@@ -456,12 +460,21 @@ public:
                 nextWeather=weatherTime+float(GetRandomValue(100,250));
             }
             rain=std::lerp(rain,rainTarget,1.f-std::exp(-dt*.16f));
+            const Inputs input{forward,forward&&back,
+                float(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT))-float(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT)),
+                back,std::min(1.f,rain/.72f)};
             const int count=std::max(1,int(std::ceil(dt/.019f)));
             for(int i=0;i<count;i++){
                 trip->update(dt/count,input);
                 world.followRoadHeight(*trip,dt/count);
                 traffic->update(*trip,dt/count,&world);
             }
+            if(trip->tipped&&!wasTipped) {
+                if(world.cockpit())world.changeCamera();
+                mouseLook=false;
+                syncCursor();
+            }
+            wasTipped=trip->tipped;
             if(trip->finished)screen=Screen::Finish;
             const auto hit=traffic->latestCrash();
             if(hit.id!=seenCrash) {
@@ -564,7 +577,22 @@ public:
         DrawCircle(49,113,4,lime);
         ui.text("ДИСПЕТЧЕРСКАЯ",62,103,15,lime,true);
         ui.text("На линию",41,126,60,white,true);
-        ui.text("Выберите маршрут и автобус,",44,207,18,muted);
+        const Rectangle searchField{43,205,329,31};
+        const bool canSearch=screen==Screen::Dispatch;
+        if(canSearch&&ui.hit)editingRouteSearch=ui.over(searchField);
+        if(canSearch&&editingRouteSearch) {
+            const auto before=routeSearch;
+            for(int key=GetCharPressed();key!=0;key=GetCharPressed())
+                if(((key>='0'&&key<='9')||key=='*')&&routeSearch.size()<5)routeSearch+=char(key);
+            if(IsKeyPressed(KEY_BACKSPACE)&&!routeSearch.empty())routeSearch.pop_back();
+            if(before!=routeSearch)routeScroll=0;
+        }
+        panel(searchField,surface,editingRouteSearch?Color{117,148,72,255}:outline,7);
+        ui.text(routeSearch.empty()?"Найти по номеру":routeSearch,54,211,16,routeSearch.empty()?quiet:white);
+        if(ui.button({378,205,38,31},"X",false,canSearch&&!routeSearch.empty())) {
+            routeSearch.clear();
+            routeScroll=0;
+        }
         constexpr const char* times[]{"День","Вечер","Ночь"};
         for(int i=0;i<3;++i)
             if(ui.button({43+i*126.f,243,120,31},times[i],phase==DayPhase(i))&&screen==Screen::Dispatch)
@@ -572,7 +600,10 @@ public:
 
         ui.text("Маршрут",44,289,23,white,true);
         constexpr int visibleRoutes=8;
-        const int routeCount=int(map.routes.size());
+        std::vector<int> matching;
+        for(int i=0;i<int(map.routes.size());++i)
+            if(map.routes[i].number.starts_with(routeSearch))matching.push_back(i);
+        const int routeCount=int(matching.size());
         const int lastRouteScroll=std::max(0,routeCount-visibleRoutes);
         if(lastRouteScroll>0) {
             const bool canScroll=screen==Screen::Dispatch;
@@ -584,11 +615,13 @@ public:
                 routeScroll=std::min(lastRouteScroll,routeScroll+visibleRoutes);
         }
         const int endRoute=std::min(routeScroll+visibleRoutes,routeCount);
-        ui.center(std::to_string(routeScroll+1)+"–"+std::to_string(endRoute)+" из "+
+        ui.center(std::to_string(routeCount?routeScroll+1:0)+"–"+std::to_string(endRoute)+" из "+
                   std::to_string(routeCount),299,294,14,quiet);
-        for(int i=routeScroll;i<endRoute;i++) {
+        if(matching.empty())ui.text("Маршрут не найден",54,330,16,quiet);
+        for(int row=routeScroll;row<endRoute;row++) {
+            const int i=matching[row];
             const auto& route=map.routes[i];
-            Rectangle r{43,320+(i-routeScroll)*28.f,373,26};
+            Rectangle r{43,320+(row-routeScroll)*28.f,373,26};
             const bool active=i==selected;
             panel(r,active?greenish:ui.over(r)?Color{42,54,60,255}:surface,active?Color{117,148,72,255}:outline,7);
             roundBox({r.x+7,r.y+3,42,20},active?lime:Color{43,54,63,255},6);
@@ -623,7 +656,8 @@ public:
         ui.text(b.type,57,672,12,lime,true);
         ui.text(b.name,57,691,25,white,true);
         ui.text(std::to_string(b.capacity)+" пасс.  ·  "+std::to_string(int(b.topSpeed))+" км/ч",57,724,13,muted);
-        if(ui.button({43,772,373,60},"Начать рейс",true)&&screen==Screen::Dispatch)go();
+        const bool shown=std::find(matching.begin(),matching.end(),selected)!=matching.end();
+        if(ui.button({43,772,373,60},"Начать рейс",true,shown)&&screen==Screen::Dispatch)go();
 
         panel({442,104,1116,724},surface,outline,15);
         ui.text("НОВОКУЗНЕЦК  ·  КУЗБАСС",462,119,12,muted,true);
@@ -709,7 +743,9 @@ public:
         panel({535,18,530,51},alpha(back,238),{75,93,97,255},9);
         roundBox({547,24,55,39},lime,7);
         ui.center(trip->route.number,575,28,23,ink,true);
-        ui.text(trip->route.start+" – "+trip->route.end,615,31,21,white,true);
+        const auto directions=trip->route.start+" – "+trip->route.end;
+        const float headerSize=std::min(21.f,21.f*432.f/std::max(1.f,ui.width(directions,21,true)));
+        ui.text(directions,615,31+(21.f-headerSize)*.5f,headerSize,white,true);
         panel({22,85,368,115},alpha(back,235),{74,93,99,255},10);
         ui.text("ОСТАНОВКА "+std::to_string(trip->index+1)+" / "+std::to_string(trip->route.stops.size()),38,97,14,lime,true);
         ui.text(trip->stop().name,38,120,21,white,true);
@@ -761,6 +797,7 @@ public:
         else if(trip->ready)message="Посадка и высадка завершены";
         else if(trip->parked)message="Откройте двери для посадки на конечной";
         else if(trip->missed)message="Остановка позади. T — вернуться к остановке";
+        if(trip->tipped)message="Автобус перевернулся";
         if(!message.empty()) {
             float width=ui.width(message,17,true)+34;
             const float messageY=world.cockpit()?483.f:730.f;
@@ -768,7 +805,10 @@ public:
             ui.center(message,800,messageY+9,17,white,true);
         }
         const Rectangle doors{world.cockpit()?936.f:655.f,788,290,54};
-        if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
+        if(trip->tipped) {
+            if(ui.button(doors,"Поставить на колёса   R",true,!trip->falling)&&screen==Screen::Trip&&trip->rightBus())
+                say("Автобус поставлен на колёса");
+        } else if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
             operateDoors();
         }
         panel({397,860,806,30},alpha(back,234),outline,6);
@@ -779,9 +819,9 @@ public:
         if(screen==Screen::Help){
             panel({477,169,646,562},surface,{88,107,111,255},14);
             ui.text("Управление",507,195,36,white,true);
-            const std::array<std::pair<std::string,std::string>,12> cmds{{
+            const std::array<std::pair<std::string,std::string>,13> cmds{{
                 {"Газ","W / Вверх"},{"Тормоз / задний ход","S / Вниз"},{"Руль","A / D / Стрелки"},{"Двери","E"},{"Первое / третье лицо","C"},
-                {"Вращать камеру / показать курсор","Мышь / Tab"},{"Сигнал / фары / вернуться к остановке","Пробел / F / T"},{"Звук","M"},{"Повтор объявления","V"},{"Динамические тени","F2"},{"Полноэкранный режим","F11"},{"Пауза","Esc"},
+                {"Вращать камеру / показать курсор","Мышь / Tab"},{"Сигнал / фары / вернуться к остановке","Пробел / F / T"},{"Поставить автобус на колёса","R"},{"Звук","M"},{"Повтор объявления","V"},{"Динамические тени","F2"},{"Полноэкранный режим","F11"},{"Пауза","Esc"},
             }};
             for(std::size_t i=0;i<cmds.size();i++){
                 float y=254+i*29.f;
@@ -789,7 +829,7 @@ public:
                 ui.text(cmds[i].first,507,y,18);
                 ui.text(cmds[i].second,1092-ui.width(cmds[i].second,16,true),y+1,16,lime,true);
             }
-            ui.text("Остановитесь у отметки, откройте двери и дождитесь посадки.",507,607,17,muted);
+            ui.text("Остановитесь у отметки, откройте двери и дождитесь посадки.",507,632,17,muted);
             if(ui.button({507,652,586,48},"Закрыть",true))screen=prior;
             return;
         }
