@@ -595,17 +595,46 @@ void Traffic::patrol(const Trip& trip,float dt) {
             const float offset=dot(parking,across);
             if(lengthwise>13.f&&std::abs(offset)>1.25f)
                 waypoint=police.position+*shoulder*4.5f+across*offset;
-        } else if(rank==0) {
-            while(!pursuit.empty()&&length(pursuit.front()-police.position)<3.7f)pursuit.pop_front();
-            if(!pursuit.empty())waypoint=pursuit.front();
-        } else if(citationCount>=4&&distance<75.f&&trip.speed>2.f) {
+        } else if(distance<130.f) {
             const float flank=rank%2?1.f:-1.f;
             const auto relative=police.position-trip.position;
-            const bool ahead=dot(relative,forward)>trip.bus.cabLength()*.5f+6.f;
-            waypoint=trip.position+forward*(rank%3==0?25.f:9.f)
-                     +side*(flank*(ahead&&rank%3==0?1.6f:5.8f));
-            police.hornTime=std::max(police.hornTime,.15f);
-        } else waypoint=trip.position-forward*(trip.bus.length*.5f+8.f)+side*(rank%2?3.5f:-3.5f);
+            const float advance=dot(relative,forward);
+            const float clearance=trip.bus.cabLength()*.5f+vehicleSpec(police.kind).length*.5f;
+            const bool intercept=rank%3==0;
+            if(police.tactic==2&&advance<-(trip.bus.length+18.f))police.tactic=0;
+            if(intercept&&police.tactic==0&&advance>clearance+11.f)police.tactic=1;
+            if(intercept&&police.tactic==1&&std::abs(dot(relative,side))<.8f) {
+                police.tactic=2;
+                police.blockPoint=police.position+forward*(5.f+std::min(trip.speed*.35f,7.f));
+            }
+            if(intercept&&police.tactic==2) {
+                waypoint=police.blockPoint;
+                if(advance>clearance+34.f&&trip.speed<.7f)police.tactic=0;
+            } else if(intercept&&police.tactic==1) {
+                waypoint=trip.position+forward*(clearance+13.f+trip.speed*.7f);
+            } else {
+                const float lateralGap=(trip.bus.width+vehicleSpec(police.kind).width)*.5f+.54f;
+                const float offset=intercept?5.8f:lateralGap;
+                waypoint=trip.position+forward*(intercept?clearance+22.f:3.f)+side*(flank*offset);
+                if(advance< -trip.bus.cabLength()*.48f&&std::abs(dot(relative,side)-flank*offset)>1.4f)
+                    waypoint=police.position+forward*7.f+side*(flank*offset-dot(relative,side));
+            }
+            if(distance<28.f&&citationCount>=4)police.hornTime=std::max(police.hornTime,.15f);
+        } else {
+            police.tactic=0;
+            waypoint=trip.position-forward*(trip.bus.length*.5f+8.f)+side*(rank%2?3.5f:-3.5f);
+            if(rank==0) {
+                while(!pursuit.empty()&&(length(pursuit.front()-police.position)<5.f||
+                      dot(pursuit.front()-police.position,heading(police.yaw))<0.f))pursuit.pop_front();
+                if(!pursuit.empty()&&police.pursuitDelay<2.2f)waypoint=pursuit.front();
+            }
+        }
+        if(!shoulder&&police.tactic!=2&&police.pursuitDelay>1.8f) {
+            const auto relative=police.position-trip.position;
+            const float flank=(rank%2?1.f:-1.f)*(std::fmod(police.pursuitDelay,7.f)<3.5f?1.f:-1.f);
+            const float across=dot(relative,side);
+            waypoint=police.position+forward*5.5f+side*(flank*7.3f-across);
+        }
         const float gap=length(waypoint-police.position);
         const float steering=angleDiff(police.yaw,angle(waypoint-police.position));
         const float nextYaw=police.yaw+std::clamp(steering,-2.2f*dt,2.2f*dt);
@@ -617,11 +646,13 @@ void Traffic::patrol(const Trip& trip,float dt) {
             target=std::min(std::clamp(trip.speed+(gap-(rank?5.f:13.f))*.65f,0.f,39.f),
                             39.f-32.f*std::min(1.f,std::abs(steering)));
         }
+        if(!shoulder&&police.tactic==2)target=std::min(16.f,followingSpeed(gap,0.f,.85f));
         const auto axis=heading(nextYaw),lateral=rightOf(axis);
         auto giveSpace=[&](Body ahead,float speed) {
             const auto delta=ahead.position-police.position;
             const auto forwardGap=dot(delta,axis);
-            if(forwardGap<=0||std::abs(dot(delta,lateral))>reach(ahead,lateral)+1.2f)return;
+            const float crossGap=std::abs(dot(delta,lateral));
+            if(forwardGap<=0||crossGap>reach(ahead,lateral)+vehicleSpec(police.kind).width*.5f+.20f)return;
             const float clear=forwardGap-reach(ahead,axis)-vehicleSpec(police.kind).length*.5f;
             target=std::min(target,followingSpeed(clear,std::max(0.f,speed*dot(heading(ahead.yaw),axis)),4.8f));
         };
@@ -630,6 +661,22 @@ void Traffic::patrol(const Trip& trip,float dt) {
         for(const auto& other:vehicles)
             if(&police!=&other&&length(other.position-police.position)<65.f)
                 giveSpace(shape(other),other.detached?0.f:other.speed);
+        const bool heldUp=!shoulder&&police.tactic!=2&&distance>trip.bus.length+9.f&&police.speed<1.6f;
+        police.pursuitDelay=heldUp?police.pursuitDelay+dt:std::max(0.f,police.pursuitDelay-dt*3.f);
+        if(heldUp&&std::fmod(police.pursuitDelay,6.f)>4.4f) {
+            auto reversing=shape(police);
+            reversing.position=reversing.position-heading(police.yaw)*(2.2f*dt);
+            const bool room=std::none_of(vehicles.begin(),vehicles.end(),[&](const Vehicle& other) {
+                return &police!=&other&&length(other.position-reversing.position)<12.f&&
+                    overlap(reversing,shape(other)).overlap>0.f;
+            });
+            if(room&&!blockedByBus(shape(police),reversing,trip)) {
+                police.position=reversing.position;
+                police.speed=0.f;
+                police.braking=true;
+                continue;
+            }
+        }
         police.braking=police.speed>target+.3f;
         advancePatrol(police,trip,nextYaw,police.speed+std::clamp(target-police.speed,-9.f*dt,4.7f*dt),dt);
     }
@@ -942,20 +989,26 @@ void Traffic::wreckContacts() {
     }
 }
 
+void Traffic::relocate(const Trip& trip) {
+    if(policeState!=Police::None){
+        if(policeState!=Police::EnRoute)responseTime=2.f;
+        policeState=Police::EnRoute;
+    }
+    seedTraffic(trip.progress);
+    inspection.reset();
+    stopTime=0.f;
+    history.clear();
+    pursuit.clear();
+    pedestrians.clear();
+    lastPlayer=trip.position;
+    std::fill(crossingOccupied.begin(),crossingOccupied.end(),false);
+}
 void Traffic::update(Trip& trip,float dt,const World* world) {
     incidentCooldown=std::max(0.0f,incidentCooldown-dt);
     crossingTimer-=dt;
     const bool relocated=lastPlayer.x<1e5f&&length(trip.position-lastPlayer)>92;
     lastPlayer=trip.position;
-    if(relocated) {
-        const float oldPolice=policeState==Police::EnRoute?responseTime:2.f;
-        if(policeState!=Police::None){policeState=Police::EnRoute;responseTime=oldPolice;}
-        seedTraffic(trip.progress);
-        inspection.reset();
-        stopTime=0.f;
-        history.clear();
-        pursuit.clear();
-    }
+    if(relocated)relocate(trip);
     if(history.empty()||length(history.back()-trip.position)>4.4f) {
         history.push_back(trip.position);
         if(history.size()>90)history.pop_front();

@@ -137,6 +137,8 @@ public:
     Point waitingRider(int i) const;
     float approachRemaining(int i) const;
     bool recover();
+    bool skipTo(int stopIndex);
+    float ice() const;
     bool rightBus();
     void applyContact(Point correction,Point deltaV,float spin);
 private:

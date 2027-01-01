@@ -79,7 +79,7 @@ Map::Map(std::span<const unsigned char> bytes) {
     localRoads=in.layer();buildings=in.layer();props=in.layer();
     labels.resize(in.count(4000));
     for(auto& label:labels) {label.name=in.text();label.point=in.point();}
-    routes.resize(in.count(40));
+    routes.resize(in.count(96));
     for(auto& r:routes) {
         r.number=in.text();r.start=in.text();r.end=in.text();r.description=in.text();
         r.shape=in.shape();
@@ -247,6 +247,20 @@ bool Trip::recover() {
     missed=reverse=heightKnown=elevated=falling=false;
     return true;
 }
+bool Trip::skipTo(int stopIndex) {
+    if(doors||exchanging||finished||stopIndex<index||stopIndex>=int(route.stops.size()))return false;
+    index=stopIndex;
+    parked=false;
+    ready=false;
+    timeNearStop=0.f;
+    riders.clear();
+    return recover();
+}
+float Trip::ice() const {
+    const float patches=.55f*std::sin(position.x*.068f+std::sin(position.z*.087f)*1.8f)+
+                        .45f*std::sin(position.z*.135f-position.x*.023f);
+    return std::clamp((patches-.23f)*2.1f,0.f,1.f);
+}
 bool Trip::rightBus() {
     if(!tipped||falling)return false;
     roll=rollSpeed=tireSlip=speed=lateralSpeed=collisionYaw=steering=directionHold=0.f;
@@ -342,7 +356,8 @@ void Trip::update(float dt,Inputs input) {
     }
     const bool throttle=!input.brake&&(reverse?wantsReverse:input.gas) && !opposite;
     const float motor=throttle&&!falling?bus.engine*(1-.18f*damage)*(reverse?.73f:1.26f):0.f;
-    if(!falling)speed=std::clamp(speed+(motor-(braking?5.4f:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
+    const float brakeForce=input.wet>1.f?5.4f*(.78f-.34f*ice()):5.4f;
+    if(!falling)speed=std::clamp(speed+(motor-(braking?brakeForce:0.f)-.175f-speed*.033f)*dt,0.f,limit()/3.6f);
     if(throttle&&speed>.04f)parked=false;
     const auto oldHitch=hitch();
     const float travel=signedSpeed()*dt;
@@ -351,7 +366,7 @@ void Trip::update(float dt,Inputs input) {
     const float wet=std::clamp(input.wet,0.f,1.f);
     const float patches=.55f*std::sin(position.x*.068f+std::sin(position.z*.087f)*1.8f)+
                         .45f*std::sin(position.z*.135f-position.x*.023f);
-    const float grip=6.9f-wet*(2.5f+.95f*patches+std::min(1.f,speed*.045f)*.66f);
+    const float grip=input.wet>1.f?4.65f-2.95f*ice():6.9f-wet*(2.5f+.95f*patches+std::min(1.f,speed*.045f)*.66f);
     const float overload=falling?0.f:std::max(0.f,demand-grip);
     const float slipTarget=std::clamp(overload*.16f+std::abs(lateralSpeed)*.055f,0.f,1.f);
     tireSlip=std::lerp(tireSlip,slipTarget,1.f-std::exp(-dt*(slipTarget>tireSlip?4.6f:3.2f)));

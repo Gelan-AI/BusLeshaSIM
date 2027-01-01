@@ -11,8 +11,8 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==39&&buses.size()==11);
-    for (const char* number : {"2","8","23","25*","51*","59","66","67","82","91","345"})
+    assert(map.routes.size()==41&&buses.size()==11);
+    for (const char* number : {"2","8","18","24","23","25*","51*","59","66","67","82","91","345"})
         assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
     {
         Trip manual(map.routes.front(),buses[0]);
@@ -80,6 +80,16 @@ int main(int argc,char** argv) {
         const auto location=wet.position;
         assert(wet.rightBus()&&wet.roll==0.f&&!wet.tipped&&length(wet.position-location)<.001f);
         std::cout<<"Dry and wet grip, side lift, rollover and on-site recovery passed\n";
+    }
+
+    {
+        Trip jumping(map.routes.front(),buses[0]);
+        jumping.passengers=4;
+        jumping.damage=.32f;
+        assert(jumping.skipTo(2)&&jumping.index==2&&jumping.atStop());
+        assert(jumping.passengers==4&&jumping.damage==.32f&&!jumping.skipTo(1));
+        assert(jumping.toggleDoors().empty()&&!jumping.skipTo(3));
+        std::cout<<"Forward stop selection preserves trip state and requires closed doors\n";
     }
 
     std::size_t served=0,stops=0;

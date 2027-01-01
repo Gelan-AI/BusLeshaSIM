@@ -16,7 +16,9 @@ struct Vehicle {
     Point position{}, slide{}, momentum{};
     float yaw{}, speed{}, progress{}, wanted{}, spin{}, damage{}, spinVelocity{};
     float roll{}, rollSpeed{}, detachedTime{}, hornTime{}, hornCooldown{}, waitBehind{};
-    float laneOffset{};
+    float laneOffset{},pursuitDelay{};
+    int tactic{};
+    Point blockPoint{};
     std::array<float,4> dents{};
     bool detached{};
     unsigned audioId{};
@@ -75,6 +77,7 @@ public:
     static constexpr unsigned patrolLimit=7;
     static constexpr float patrolWreckLifetime=18.f;
     Traffic(const Map& map,const Route& route);
+    void relocate(const Trip& trip);
     void update(Trip& trip,float dt,const World* world=nullptr);
     std::span<const Vehicle> all() const { return vehicles; }
     Police police() const {return policeState;}

@@ -96,6 +96,8 @@ uniform float water;
 uniform float tick;
 uniform float shadows;
 uniform int roadPaint;
+uniform int winter;
+uniform int snowSurface;
 uniform vec4 daylight;
 uniform int lampCount;
 uniform vec4 streetLights[22];
@@ -211,6 +213,21 @@ void main(){
         if(texel.a<(foliage==1?.38:.31))discard;
         texel.a=1.;
     }
+    if(winter==1 && roadPaint==0 && gait.x==0.){
+        vec2 snowPoint=worldPos.xz;
+        float patch=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
+                    .45*sin(snowPoint.y*.135-snowPoint.x*.023);
+        float ripples=sin(snowPoint.x*1.83+sin(snowPoint.y*.87))*sin(snowPoint.y*1.38+sin(snowPoint.x*.68));
+        float crystals=.95+.029*ripples*(1.-smoothstep(24.,150.,length(cameraPos-worldPos)));
+        float ice=smoothstep(.23,.72,patch);
+        if(groundTile.z>0. || snowSurface!=0 || foliage==1) {
+            float road=max(pavement,snowSurface==2?1.:0.);
+            float snow=road>.5?.14+ice*.37:foliage==1?.62:snowSurface==1?.84:.88;
+            texel.rgb=mix(texel.rgb,vec3(.83,.88,.94)*crystals,snow);
+            if(road>.5)texel.rgb+=vec3(.16,.19,.23)*ice*.30;
+        }
+        if(liquid>.5)texel.rgb=mix(texel.rgb,vec3(.67,.77,.84)*crystals,.85);
+    }
     vec3 n=normalize(normal);
     if(foliage==1)n=normalize(vec3(normal.x*.3,1.,normal.z*.3));
     vec3 v=normalize(cameraPos-worldPos);
@@ -241,7 +258,7 @@ void main(){
     vec3 beamColor=mix(mix(vec3(1.,.928,.81),vec3(1.08,.56,.27),evening),vec3(.055,.078,.135),dark);
     vec3 colorLinear=base*(ambient+(direct*.99+.06)*ndl*beamColor)+
         (reflected*(rim*.34+properties.x*.105)+hot*vec3(1.,.9,.76))*(1.-dark*.88);
-    if(liquid>.5){
+    if(liquid>.5&&winter==0){
         vec2 p=worldPos.xz;
         float waves=sin(dot(p,vec2(1.3,.73))+tick*2.15)*.64+
                     sin(dot(p,vec2(-.52,2.4))-tick*1.27)*.36;
@@ -304,6 +321,8 @@ uniform int foliage;
 uniform float water;
 uniform float tick;
 uniform int roadPaint;
+uniform int winter;
+uniform int snowSurface;
 uniform vec4 daylight;
 uniform int lampCount;
 uniform vec4 streetLights[22];
@@ -312,10 +331,14 @@ uniform int litWindows;
 out vec4 finalColor;
 void main(){
     vec4 texel;
+    float pavement=0.0;
+    float liquid=water;
     if(groundTile.z>0.0){
         vec2 p=worldPos.xz;
         float cover=floor(texture(texture0,(p-groundTile.xy)*groundTile.z).r*255.0+0.5);
         vec3 base;
+        pavement=cover==3.0?1.0:0.0;
+        if(cover==6.0)liquid=1.0;
         if(cover<2.0)base=texture(grassMaterial,p/6.0).rgb*vec3(.69,1.0,.72);
         else if(cover==2.0||cover==5.0)base=texture(gravelMaterial,p/8.0).rgb*.66;
         else if(cover==4.0)base=texture(sidewalkMaterial,p/4.2).rgb*.8;
@@ -332,6 +355,21 @@ void main(){
     }
     if(gait.x<0.0&&localHeight<1.53&&localHeight>.11)
         texel.rgb=vec3(.12,.18,.26)*(.63+dot(texel.rgb,vec3(.21,.72,.07))*.69);
+    if(winter==1 && roadPaint==0 && gait.x==0.){
+        vec2 snowPoint=worldPos.xz;
+        float patch=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
+                    .45*sin(snowPoint.y*.135-snowPoint.x*.023);
+        float ripples=sin(snowPoint.x*1.83+sin(snowPoint.y*.87))*sin(snowPoint.y*1.38+sin(snowPoint.x*.68));
+        float crystals=.95+.029*ripples*(1.-smoothstep(24.,150.,length(cameraPos-worldPos)));
+        float ice=smoothstep(.23,.72,patch);
+        if(groundTile.z>0. || snowSurface!=0 || foliage==1) {
+            float road=max(pavement,snowSurface==2?1.:0.);
+            float snow=road>.5?.14+ice*.37:foliage==1?.62:snowSurface==1?.84:.88;
+            texel.rgb=mix(texel.rgb,vec3(.83,.88,.94)*crystals,snow);
+            if(road>.5)texel.rgb+=vec3(.16,.19,.23)*ice*.30;
+        }
+        if(liquid>.5)texel.rgb=mix(texel.rgb,vec3(.67,.77,.84)*crystals,.85);
+    }
     vec3 n=normalize(normal);
     if(foliage==1)n=vec3(0.0,1.0,0.0);
     float dark=step(1.5,daylight.w),evening=step(.5,daylight.w)*(1.0-dark);
@@ -978,10 +1016,12 @@ struct ChunkMesh {
     std::array<Mesh,SurfaceCount> meshes{};
     int x{},z{};
     Texture2D ground{};
+    Mesh snowbanks{};
     std::vector<Vector3> lamps;
     void release(){
         for(auto& mesh:meshes)if(mesh.vertexCount)UnloadMesh(mesh);
         if(ground.id)UnloadTexture(ground);
+        if(snowbanks.vertexCount)UnloadMesh(snowbanks);
     }
 };
 }
@@ -999,6 +1039,8 @@ struct World::Data {
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
     int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{};
     DayPhase phase=DayPhase::Day;
+    bool winter=false;
+    int winterUniform{},snowSurfaceUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
     Passengers passengers;
@@ -1056,6 +1098,8 @@ struct World::Data {
         shader.locs[SHADER_LOC_MAP_EMISSION]=GetShaderLocation(shader,"shadowMap");
         groundUniform=GetShaderLocation(shader,"groundTile");
         roadPaintUniform=GetShaderLocation(shader,"roadPaint");
+        winterUniform=GetShaderLocation(shader,"winter");
+        snowSurfaceUniform=GetShaderLocation(shader,"snowSurface");
         shader.locs[SHADER_LOC_MAP_METALNESS]=GetShaderLocation(shader,"grassMaterial");
         shader.locs[SHADER_LOC_MAP_NORMAL]=GetShaderLocation(shader,"asphaltMaterial");
         shader.locs[SHADER_LOC_MAP_ROUGHNESS]=GetShaderLocation(shader,"sidewalkMaterial");
@@ -1310,19 +1354,44 @@ struct World::Data {
                 const Point normal=rightOf(direction);
                 const Point begin=i>1?paintJoin(unit(a-points[i-2]),direction):normal;
                 const Point end=i+1<points.size()?paintJoin(direction,unit(points[i+1]-b)):normal;
-                for(float side:{-edge,edge})
-                    terrainPaint(out,extent,a+begin*side,b+end*side,begin*paintHalfWidth,end*paintHalfWidth,edgePaint);
-                const bool wide=lanesPerDirection(road->kind)==2;
-                if(wide)for(float side:{-.15f,.15f})
-                    terrainPaint(out,extent,a+begin*side,b+end*side,begin*paintHalfWidth,end*paintHalfWidth,edgePaint);
-                for(int line=0;line<(wide?2:1);++line) {
-                    const float offset=wide?laneWidth(road->kind)*(line?1.f:-1.f):0.f;
-                    paintDashes(0.f,distance,at,[&](float from,float to) {
-                        const Point fromSide=from<.001f?begin:normal;
-                        const Point toSide=to>distance-.001f?end:normal;
-                        terrainPaint(out,extent,a+direction*from+fromSide*offset,b+direction*(to-distance)+toSide*offset,
-                                     fromSide*paintHalfWidth,toSide*paintHalfWidth,lanePaint);
-                    });
+                const auto duplicate=[&](Point point) {
+                    for(const auto* other:roads) {
+                        if(other==road||other->detail||other->kind<road->kind)continue;
+                        if(other->kind==road->kind&&
+                           (other->points.size()<road->points.size()||
+                            (other->points.size()==road->points.size()&&!std::less<const Feature*>{}(other,road))))continue;
+                        const auto bounds=other->bounds;
+                        if(!Bounds{bounds.left-2.7f,bounds.top-2.7f,bounds.right+2.7f,bounds.bottom+2.7f}.contains(point))continue;
+                        for(std::size_t j=1;j<other->points.size();++j) {
+                            const auto p=other->points[j-1],axis=other->points[j]-p;
+                            const float span=length(axis);
+                            if(span<.06f)continue;
+                            const auto tangent=axis*(1.f/span);
+                            const float seek=dot(point-p,tangent);
+                            if(seek>=-.25f&&seek<=span+.25f&&std::abs(dot(tangent,direction))>.95f&&
+                               std::abs(dot(point-p,rightOf(tangent)))<2.6f)return true;
+                        }
+                    }
+                    return false;
+                };
+                const auto stripe=[&](float from,float to,float offset,Color tint){
+                    const Point fromSide=from<.001f?begin:normal;
+                    const Point toSide=to>distance-.001f?end:normal;
+                    terrainPaint(out,extent,a+direction*from+fromSide*offset,a+direction*to+toSide*offset,
+                                 fromSide*paintHalfWidth,toSide*paintHalfWidth,tint);
+                };
+                for(float from=0.f;from<distance;from+=5.f) {
+                    const float to=std::min(from+5.f,distance);
+                    const auto center=a+direction*((from+to)*.5f);
+                    if(!Bounds{extent.left-14.f,extent.top-14.f,extent.right+14.f,extent.bottom+14.f}.contains(center)||
+                       duplicate(center))continue;
+                    for(float side:{-edge,edge})stripe(from,to,side,edgePaint);
+                    const bool wide=lanesPerDirection(road->kind)==2;
+                    if(wide)for(float side:{-.15f,.15f})stripe(from,to,side,edgePaint);
+                    for(int line=0;line<(wide?2:1);++line){
+                        const float offset=wide?laneWidth(road->kind)*(line?1.f:-1.f):0.f;
+                        paintDashes(from,to,at,[&](float first,float last){stripe(first,last,offset,lanePaint);});
+                    }
                 }
             }
         }
@@ -1694,6 +1763,7 @@ struct World::Data {
         const Bounds b{x*tileSize,z*tileSize,(x+1)*tileSize,(z+1)*tileSize};
         Batch batch;
         ChunkMesh result{};result.x=x;result.z=z;
+        Geometry banks;
         terrain(batch,b);
         const auto cell=index.find(tileKey(x,z));
         if(cell!=index.end()) {
@@ -1711,6 +1781,25 @@ struct World::Data {
                         const float distance=length(next-a);
                         if(distance<18)continue;
                         const Point direction=(next-a)*(1/distance);
+                        const auto across=rightOf(direction);
+                        for(float at=13;at<distance-9.f;at+=38.f) {
+                            const Point drift=a+direction*at+across*(roadW[road->kind]*.5f+2.35f);
+                            if(tile(drift.x)!=x||tile(drift.z)!=z)continue;
+                            if(std::any_of(roads.begin(),roads.end(),[&](const Feature* other) {
+                                return other!=road&&other->kind>0&&other->kind<6&&
+                                    Bounds{other->bounds.left-10,other->bounds.top-10,other->bounds.right+10,other->bounds.bottom+10}.contains(drift)&&
+                                    distanceToRoad(drift,*other)<roadW[other->kind]*.5f+1.15f;
+                            }))continue;
+                            const auto crest=v3(drift,height(drift)+.48f+random(seed(drift))*.27f);
+                            for(int side=0;side<10;side++){
+                                const auto rim=[&](int i){
+                                    const float angle=i*pi*.2f;
+                                    const auto p=drift+direction*(std::cos(angle)*3.2f)+across*(std::sin(angle)*.86f);
+                                    return v3(p,height(p)+.02f);
+                                };
+                                horizontal(banks,crest,rim(side),rim(side+1),{220,231,242,255},1.f);
+                            }
+                        }
                         for(float at=23;at<distance;at+=43) {
                             const Point lamp=a+direction*at+rightOf(direction)*(roadW[road->kind]*.5f+1.15f);
                             if(b.contains(lamp)&&std::none_of(roads.begin(),roads.end(),[&](const Feature* other) {
@@ -1765,6 +1854,7 @@ struct World::Data {
                 ++plants;
             }
         }
+        result.snowbanks=banks.upload();
         result.ground=bakeGround(b,cell==index.end()?nullptr:&cell->second);
         for(int s=0;s<SurfaceCount;s++)result.meshes[s]=batch[s].upload();
         return result;
@@ -1809,6 +1899,8 @@ struct World::Data {
         SetShaderValue(shader,foliageUniform,&foliage,SHADER_UNIFORM_INT);
         const int painted=material==RoadPaint;
         SetShaderValue(shader,roadPaintUniform,&painted,SHADER_UNIFORM_INT);
+        const int snow=material==Roof?1:material==Asphalt?2:0;
+        SetShaderValue(shader,snowSurfaceUniform,&snow,SHADER_UNIFORM_INT);
         const int emissive=material==Luminous;
         const int windows=material==Office||material==Panel||material==Plaster||material==Brickwall||material==PhotoMetallurgov;
         SetShaderValue(shader,luminousUniform,&emissive,SHADER_UNIFORM_INT);
@@ -2045,6 +2137,16 @@ struct World::Data {
         SetShaderValue(shader,gaitUniform,&gait,SHADER_UNIFORM_VEC2);
         passengers.draw(style,surface[Plain],transform);
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
+        if(winter&&!officer) {
+            const Color coat=shift(Color{53,65,84,255},.68f+random(style+51)*.65f);
+            const auto clothing=[&](float y,Vector3 size,Color tint) {
+                const auto center=Vector3Transform({0.f,y,0},transform);
+                object(roundCube,Plain,center,Vector3Scale(size,scale),tint,yaw+idle,MatrixRotateX(tilt));
+            };
+            clothing(1.235f,{.405f,.53f,.273f},coat);
+            clothing(1.49f,{.28f,.105f,.236f},{147,96,76,255});
+            clothing(1.759f,{.238f,.17f,.245f},coat);
+        }
     }
     void policeOfficer(const PoliceOfficer& officer) {
         constexpr int style=2;
@@ -2534,7 +2636,7 @@ Camera3D World::prepareView(const Trip& trip,float dt) {
     return d.camera;
 }
 
-void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain,DayPhase phase) {
+void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain,DayPhase phase,bool winter) {
     auto& d=*data;
     d.cachedTire=std::remainder(d.cachedTire+trip.signedSpeed()*dt/.461f,2*pi);
     const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
@@ -2547,6 +2649,9 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.daylightUniform,&daylight,SHADER_UNIFORM_VEC4);
     if(d.phase!=phase)d.previousShadow={1e6f,1e6f};
     d.phase=phase;
+    d.winter=winter;
+    const int season=winter;
+    SetShaderValue(d.shader,d.winterUniform,&season,SHADER_UNIFORM_INT);
     highQuality=highQuality&&d.shadow.id!=0&&phase!=DayPhase::Night;
     if(highQuality&&length(d.previousShadow-shadowCenter)>6)
         d.drawShadow({std::round(shadowCenter.x*4)/4,std::round(shadowCenter.z*4)/4},sun);
@@ -2561,7 +2666,8 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const Vector4 lamp{nose.x,road+.95f,nose.z,trip.headlights?1.f:0.f};
     SetShaderValue(d.shader,d.headLampUniform,&lamp,SHADER_UNIFORM_VEC4);
     SetShaderValue(d.shader,d.lampDirectionUniform,&forward,SHADER_UNIFORM_VEC2);
-    SetShaderValue(d.shader,d.rainUniform,&rain,SHADER_UNIFORM_FLOAT);
+    const float surfaceRain=winter?0.f:rain;
+    SetShaderValue(d.shader,d.rainUniform,&surfaceRain,SHADER_UNIFORM_FLOAT);
     const float strength=phase==DayPhase::Night?1.18f: .43f;
     struct LocalLamp {float range;Vector4 position;};
     std::vector<LocalLamp> nearby;
@@ -2629,6 +2735,10 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         SetMaterialTexture(&d.ground,MATERIAL_MAP_DIFFUSE,chunk.ground);
         DrawMesh(chunk.meshes[Grass],d.ground,MatrixIdentity());
         SetShaderValue(d.shader,d.groundUniform,&solid,SHADER_UNIFORM_VEC3);
+        if(winter&&chunk.snowbanks.vertexCount){
+            d.finish(Plain);
+            DrawMesh(chunk.snowbanks,d.surface[Plain],MatrixIdentity());
+        }
         for(int i=0;i<SurfaceCount;++i) {
             if(i==Grass||(i==Luminous&&phase==DayPhase::Day)||!chunk.meshes[i].vertexCount)continue;
             d.finish(static_cast<Surface>(i));

@@ -19,8 +19,10 @@ Stop coordinates and their sequence from the published WikiRoutes directions:
 12: https://wikiroutes.info/novokuznetsk?routes=15522
 13: https://wikiroutes.info/novokuznetsk?routes=15523
 17: https://wikiroutes.info/novokuznetsk?routes=68862
+18: https://wikiroutes.info/novokuznetsk?routes=68863
 19: https://wikiroutes.info/novokuznetsk?routes=15525
 23: https://wikiroutes.info/novokuznetsk?routes=68861
+24: https://wikiroutes.info/novokuznetsk?routes=34970
 25: https://wikiroutes.info/novokuznetsk?routes=68859
 25*: https://wikiroutes.info/novokuznetsk?routes=69040
 27: https://wikiroutes.info/novokuznetsk?routes=15642
