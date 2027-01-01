@@ -26,14 +26,29 @@ constexpr Color edgePaint{227,229,219,255},lanePaint{235,232,218,255};
 enum Surface {
     Panel,Plaster,Brickwall,Office,Asphalt,Concrete,Grass,Gravel,Roof,Brick,
     Glass,Leaves,PaintBlue,PaintIvory,RoofDark,Water,
-    PhotoStation,PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,PhotoRubber,
+    PhotoStation,PhotoTheatre,PhotoFortress,PhotoMuseum,PhotoCathedral,PhotoMetal,PhotoMetallurgov,PhotoKirova,PhotoRubber,PhotoPalace,
     Plain,RoadPaint,Luminous,SurfaceCount
 };
 const char* materials[]={"panel","plaster","brickwall","office","asphalt","concrete","grass","gravel",
                          "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water",
                          "photo-station","photo-theatre","photo-fortress","photo-museum","photo-cathedral",
-                         "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber"};
+                         "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber","photo-palace"};
 // Avoid identifiers that GLSL extensions introduce as keywords, such as patch.
+constexpr const char* windowMask=R"(float windowEmission(int facade,vec2 facadeUV) {
+    vec2 cell=floor(facadeUV*2.0);
+    vec2 pane=fract(facadeUV*2.0);
+    vec2 minimum=vec2(.24,.25),maximum=vec2(.75,.77);
+    if(facade==2){minimum=vec2(.31,.28);maximum=vec2(.66,.79);}
+    if(facade==3){minimum=vec2(.23,.20);maximum=vec2(.76,.77);}
+    if(facade==4){minimum=vec2(.03,.16);maximum=vec2(.96,.76);}
+    vec2 enter=smoothstep(minimum,minimum+vec2(.025),pane);
+    vec2 leave=1.0-smoothstep(maximum-vec2(.025),maximum,pane);
+    vec2 mask=enter*leave;
+    float choice=fract(sin(dot(cell,vec2(17.2,45.1)))*43758.54);
+    float mullion=smoothstep(.013,.029,abs(pane.x-.53));
+    return mask.x*mask.y*mullion*step(.69,choice)*(.62+.38*choice);
+}
+)";
 const char* const vertexShader=R"(#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -288,11 +303,10 @@ void main(){
         float light=(1.-smoothstep(32.,620.,distance2))*streetLights[i].w;
         colorLinear+=base*light*(.28+.72*max(0.,dot(n,normalize(delta))))*vec3(.92,.62,.34);
     }
-    if(litWindows==1&&groundTile.z<=0.&&dark+evening>0.) {
-        vec3 windowCell=floor(worldPos/vec3(2.6,3.05,2.6));
-        float choice=fract(sin(dot(windowCell,vec3(17.2,45.1,79.7)))*43758.54);
-        float glass=step(texel.r*1.16,texel.b)*step(texel.r,.48);
-        colorLinear+=vec3(.46,.22,.07)*glass*step(.76,choice)*(.40*evening+dark);
+    if(litWindows>0&&groundTile.z<=0.&&dark+evening>0.) {
+        float glow=windowEmission(litWindows,uv);
+        float textureDetail=.73+.27*dot(texel.rgb,vec3(.22,.71,.07));
+        colorLinear+=vec3(.39,.20,.067)*glow*textureDetail*(.36*evening+dark);
     }
     vec3 rgb=pow(filmic(colorLinear),vec3(.4545));
     float haze=1.-exp(-pow(d*.00148,1.18));
@@ -394,10 +408,10 @@ void main(){
         float pool=(1.0-smoothstep(32.,620.,dot(toLamp,toLamp)))*streetLights[i].w;
         lit+=texel.rgb*pool*vec3(.85,.58,.34);
     }
-    if(litWindows==1&&groundTile.z<=0.0&&dark+evening>0.0) {
-        vec3 windowCell=floor(worldPos/vec3(2.6,3.05,2.6));
-        float choice=fract(sin(dot(windowCell,vec3(17.2,45.1,79.7)))*43758.54);
-        lit+=vec3(.48,.25,.10)*step(texel.r*1.16,texel.b)*step(texel.r,.48)*step(.76,choice)*(.40*evening+dark);
+    if(litWindows>0&&groundTile.z<=0.&&dark+evening>0.) {
+        float glow=windowEmission(litWindows,uv);
+        float textureDetail=.73+.27*dot(texel.rgb,vec3(.22,.71,.07));
+        lit+=vec3(.78,.56,.27)*glow*textureDetail*(.36*evening+dark);
     }
     if(luminous==1)lit=mix(lit,texel.rgb,.87);
     if(roadPaint==1&&groundTile.z<=0.0)texel.a*=1.-smoothstep(100.,180.,length(cameraPos-worldPos));
@@ -435,6 +449,8 @@ uniform sampler2D texture0;
 uniform vec4 colDiffuse;
 uniform int foliage;
 uniform vec2 gait;
+uniform int litWindows;
+uniform float windowTime;
 out vec4 finalColor;
 void main(){
     vec4 pixel=texture(texture0,uv)*color*colDiffuse;
@@ -442,8 +458,15 @@ void main(){
         if(pixel.a<0.37)discard;
         pixel.a=1.0;
     }
+    if(litWindows>0)pixel.rgb+=vec3(.69,.46,.23)*windowEmission(litWindows,uv)*windowTime;
     finalColor=pixel;
 })";
+
+Shader loadCityShader(const char* vertex,const char* fragment) {
+    std::string source(fragment);
+    source.insert(source.find("void main(){"),windowMask);
+    return LoadShaderFromMemory(vertex,source.c_str());
+}
 
 bool customShaderValid(Shader shader) {
     return IsShaderValid(shader)&&shader.id!=rlGetShaderIdDefault();
@@ -1103,7 +1126,7 @@ struct World::Data {
     std::array<Texture2D,SurfaceCount> textures{};
     std::array<Material,SurfaceCount> surface{};
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
-    int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{};
+    int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{},windowTimeUniform{-1};
     DayPhase phase=DayPhase::Day;
     bool winter=false,basicGraphics=false,libraryShader=false;
     static constexpr int groundSampleSize=64;
@@ -1138,19 +1161,19 @@ struct World::Data {
     explicit Data(const Map& data,const Assets& root,bool compatibility,bool basic):map(data),passengers(root) {
         if(!basic&&!compatibility) {
             TraceLog(LOG_INFO,"NKZ: Compiling the primary city shaders");
-            shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+            shader=loadCityShader(vertexShader,fragmentShader);
             if(customShaderValid(shader))TraceLog(LOG_INFO,"NKZ: Primary city shaders linked");
         }
         if(!basic&&!customShaderValid(shader)) {
             compatibility=true;
             TraceLog(LOG_WARNING,"Using the compatible city renderer");
-            shader=LoadShaderFromMemory(vertexShader,compatibleFragment);
+            shader=loadCityShader(vertexShader,compatibleFragment);
             if(customShaderValid(shader))TraceLog(LOG_INFO,"NKZ: Compatible city shaders linked");
         }
         basicGraphics=!customShaderValid(shader);
         if(basicGraphics) {
             TraceLog(LOG_WARNING,"Using the lightweight textured city renderer");
-            shader=LoadShaderFromMemory(portableVertex,portableFragment);
+            shader=loadCityShader(portableVertex,portableFragment);
         }
         libraryShader=!customShaderValid(shader);
         if(libraryShader) {
@@ -1161,7 +1184,7 @@ struct World::Data {
                 throw std::runtime_error("Не удалось запустить базовую отрисовку OpenGL.");
         }
         const auto location=[&](std::string_view name) {
-            if(libraryShader||(basicGraphics&&name!="gait"&&name!="foliage"&&name!="seatPose"))return -1;
+            if(libraryShader||(basicGraphics&&name!="gait"&&name!="foliage"&&name!="seatPose"&&name!="litWindows"&&name!="windowTime"))return -1;
             return GetShaderLocation(shader,name.data());
         };
         cameraUniform=location("cameraPos");
@@ -1173,6 +1196,7 @@ struct World::Data {
         lampCountUniform=location("lampCount");
         luminousUniform=location("luminous");
         windowsUniform=location("litWindows");
+        if(basicGraphics)windowTimeUniform=location("windowTime");
         gaitUniform=location("gait");seatUniform=location("seatPose");
         poseUniform=location("busPose[0]");
         busSizeUniform=location("busSize");
@@ -1775,7 +1799,9 @@ struct World::Data {
         if(label==5)return railwayStation(batch,center,base);
         if(label==6)return dramaTheatre(batch,center,base);
         if(label==7)return theatreFountain(batch,center,base,(f.bounds.right-f.bounds.left)*.5f);
-        h=std::min(h,110.0f);
+        // OpenStreetMap way 89534000, Metallurgov Avenue 20.
+        const bool palace=length(center-Point{-1008.48f,945.21f})<.45f;
+        h=palace?15.7f:std::min(h,110.f);
         const auto wall=label==8?PhotoCathedral:label==9?Plain:label==12?PhotoFortress:label==1||label==11?Plaster:
             label==2||label==14?Brickwall:label==3?Office:label==4?Brick:label==10?PhotoMuseum:
             label==13?PhotoMetal:label==15?PhotoKirova:Panel;
@@ -1815,7 +1841,23 @@ struct World::Data {
             auto av=v3(a,std::min(base,height(a))-.55f),bv=v3(b,std::min(base,height(b))-.55f);
             float u=std::max(.5f,std::round(len/3.4f)*.5f);
             float v=std::max(.5f,std::round(h/3.1f)*.5f);
-            batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
+            if(wall==Panel||wall==Plaster||wall==Brickwall||wall==Office) {
+                // Integer offsets keep the same photo repeat and give each face its own lit panes.
+                const auto faceSeed=seed((a+b)*.5f);
+                const float x=float(faceSeed%97),y=float((faceSeed/97)%97);
+                auto& facade=batch[wall];
+                facade.tri(av,bv,v3(b,base+h),{x,y+v},{x+u,y+v},{x+u,y},tint);
+                facade.tri(av,v3(b,base+h),v3(a,base+h),{x,y+v},{x+u,y},{x,y},tint);
+            } else {
+                batch[wall].quad(av,bv,v3(b,base+h),v3(a,base+h),tint,u,v);
+            }
+            if(palace&&len>72.f&&std::abs(a.z-921.75f)<.45f&&std::abs(b.z-921.75f)<.45f) {
+                const Point front{0.f,-.12f};
+                const auto left=Point{std::max(a.x,b.x)-11.0f,921.75f}+front;
+                const auto right=Point{std::min(a.x,b.x)+11.0f,921.75f}+front;
+                batch[PhotoPalace].quad(v3(left,base+.25f),v3(right,base+.25f),
+                    v3(right,base+h-.05f),v3(left,base+h-.05f),WHITE);
+            }
             if(label==14&&len>21.f&&dot(rightOf(unit(b-a)),Point{-1,0})>.85f) {
                 const Point offset=rightOf(unit(b-a))*.065f;
                 const auto left=a+offset,right=b+offset;
@@ -1963,29 +2005,6 @@ struct World::Data {
                         const float distance=length(next-a);
                         if(distance<18)continue;
                         const Point direction=(next-a)*(1/distance);
-                        const auto across=rightOf(direction);
-                        for(float at=13;at<distance-9.f;at+=38.f) {
-                            const Point drift=a+direction*at+across*(roadW[road->kind]*.5f+2.35f);
-                            if(tile(drift.x)!=x||tile(drift.z)!=z)continue;
-                            if(std::any_of(roads.begin(),roads.end(),[&](const Feature* other) {
-                                return other!=road&&other->kind>0&&other->kind<6&&
-                                    Bounds{other->bounds.left-10,other->bounds.top-10,other->bounds.right+10,other->bounds.bottom+10}.contains(drift)&&
-                                    distanceToRoad(drift,*other)<roadW[other->kind]*.5f+1.15f;
-                            }))continue;
-                            const auto key=seed(drift);
-                            const Snowbank bank{drift,direction,2.1f+random(key+1)*2.1f,
-                                                .75f+random(key+2)*.40f,.25f+random(key)*.70f};
-                            result.drifts.push_back(bank);
-                            const auto crest=v3(drift,height(drift)+bank.height);
-                            for(int side=0;side<12;side++){
-                                const auto rim=[&](int i){
-                                    const float angle=i*pi/6.f;
-                                    const auto p=drift+direction*(std::cos(angle)*bank.halfLength)+across*(std::sin(angle)*bank.halfWidth);
-                                    return v3(p,height(p)+.02f);
-                                };
-                                horizontal(banks,crest,rim(side),rim(side+1),{220,231,242,255},1.f);
-                            }
-                        }
                         for(float at=23;at<distance;at+=43) {
                             const Point lamp=a+direction*at+rightOf(direction)*(roadW[road->kind]*.5f+1.15f);
                             if(b.contains(lamp)&&std::none_of(roads.begin(),roads.end(),[&](const Feature* other) {
@@ -1998,6 +2017,56 @@ struct World::Data {
                             }))streetLamp(batch,result.lamps,lamp,7.6f);
                         }
                     }
+                }
+            }
+            if(winter)for(const auto* road:roads) {
+                if(road->kind<1||road->kind>5||road->detail||road->points.size()<2)continue;
+                const auto pattern=seed(road->points.front());
+                const float spacing=23.f+random(pattern+77)*12.f;
+                float nextBank=5.f+random(pattern+98)*11.f;
+                for(std::size_t edge=1;edge<road->points.size();++edge) {
+                    const auto from=road->points[edge-1],to=road->points[edge];
+                    const float span=length(to-from);
+                    if(span<.001f)continue;
+                    const auto along=(to-from)*(1.f/span);
+                    for(;nextBank<span;nextBank+=spacing) {
+                        const auto roadside=from+along*nextBank;
+                        const float side=seed(roadside)%2?1.f:-1.f;
+                        const auto across=rightOf(along)*side;
+                        const auto center=roadside+across*(roadW[road->kind]*.5f+1.72f);
+                        if(tile(center.x)!=x||tile(center.z)!=z)continue;
+                        if(std::any_of(result.drifts.begin(),result.drifts.end(),[&](const Snowbank& earlier) {
+                            return length(center-earlier.center)<5.f;
+                        }))continue;
+                        if(std::any_of(c.buildings.begin(),c.buildings.end(),[&](const Feature* other) {
+                            const auto box=other->bounds;
+                            return Bounds{box.left-1.1f,box.top-1.1f,box.right+1.1f,box.bottom+1.1f}.contains(center);
+                        }))continue;
+                        if(std::any_of(roads.begin(),roads.end(),[&](const Feature* other) {
+                            const auto box=other->bounds;
+                            return other!=road&&other->kind>0&&other->kind<6&&!other->detail&&
+                                Bounds{box.left-10,box.top-10,box.right+10,box.bottom+10}.contains(center)&&
+                                distanceToRoad(center,*other)<roadW[other->kind]*.5f+1.20f;
+                        }))continue;
+                        const auto key=seed(center);
+                        const Snowbank bank{center,along,1.85f+random(key+1)*2.1f,
+                                            .71f+random(key+2)*.46f,.43f+random(key)*.68f};
+                        result.drifts.push_back(bank);
+                        const auto crest=v3(center,height(center)+bank.height);
+                        const auto ring=[&](int i,float scale,float rise) {
+                            const float angle=i*pi/6.f;
+                            const auto p=center+(along*(std::cos(angle)*bank.halfLength)+
+                                across*(std::sin(angle)*bank.halfWidth))*scale;
+                            return v3(p,height(p)+rise);
+                        };
+                        for(int i=0;i<12;++i) {
+                            const auto l=ring(i,.57f,bank.height*.56f),r=ring(i+1,.57f,bank.height*.56f);
+                            horizontal(banks,crest,l,r,{222,233,248,255},1.f);
+                            horizontal(banks,l,ring(i,1.f,.04f),ring(i+1,1.f,.04f),{157,174,197,255},1.f);
+                            horizontal(banks,l,ring(i+1,1.f,.04f),r,{168,185,208,255},1.f);
+                        }
+                    }
+                    nextBank-=span;
                 }
             }
             for(auto* f:c.buildings)building(batch,*f);
@@ -2100,9 +2169,12 @@ struct World::Data {
         const int snow=material==Roof?1:material==Asphalt?2:0;
         SetShaderValue(shader,snowSurfaceUniform,&snow,SHADER_UNIFORM_INT);
         const int emissive=material==Luminous;
-        const int windows=material==Office||material==Panel||material==Plaster||material==Brickwall||material==PhotoMetallurgov;
+        const int windows=material==Panel?1:material==Plaster?2:material==Brickwall?3:material==Office?4:0;
         SetShaderValue(shader,luminousUniform,&emissive,SHADER_UNIFORM_INT);
         SetShaderValue(shader,windowsUniform,&windows,SHADER_UNIFORM_INT);
+        if(basicGraphics&&windows>0&&!libraryShader) {
+            surface[material].shader=phase==DayPhase::Day?Shader{rlGetShaderIdDefault(),rlGetShaderLocsDefault()}:shader;
+        }
         Vector2 value{.027f,.91f};
         if(material==Glass)value={.75f,.15f};
         else if(material==PaintBlue||material==PaintIvory)value={.31f,.29f};
@@ -2874,8 +2946,8 @@ void World::resetCamera(){
 void World::look(Vector2 movement,float zoom) {
     auto& d=*data;
     d.viewYaw=std::remainder(d.viewYaw-std::clamp(movement.x,-155.f,155.f)*.0042f,2*pi);
-    const auto minimum=d.cameraMode==1?-1.12f:-.91f;
-    const auto maximum=d.cameraMode==1?1.12f:.345f;
+    const auto minimum=d.cameraMode==1?-1.12f:-1.23f;
+    const auto maximum=d.cameraMode==1?1.40f:.78f;
     d.viewPitch=std::clamp(d.viewPitch-std::clamp(movement.y,-130.f,130.f)*.0035f,minimum,maximum);
     if(!d.cameraMode)d.orbitDistance=std::clamp(d.orbitDistance-zoom*1.35f,8.f,27.f);
 }
@@ -2959,7 +3031,7 @@ Camera3D World::prepareView(const Trip& trip,float dt) {
         const float reach=28*std::cos(d.viewPitch);
         look=v3(seat+view*reach,eye.y+28*std::sin(d.viewPitch));
     } else {
-        const float elevation=std::clamp(.244f-d.viewPitch,.065f,1.22f);
+        const float elevation=std::clamp(.244f-d.viewPitch,-.54f,1.48f);
         const auto center=trip.bus.articulated()?p-forward*3.55f:p;
         const float distance=d.orbitDistance+(trip.bus.articulated()?4.05f:0.f);
         const auto eyeGround=center-view*(distance*std::cos(elevation));
@@ -3028,6 +3100,8 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.daylightUniform,&daylight,SHADER_UNIFORM_VEC4);
     if(d.phase!=phase)d.previousShadow={1e6f,1e6f};
     d.phase=phase;
+    const float windowTime=phase==DayPhase::Night?1.f:phase==DayPhase::Evening?.35f:0.f;
+    SetShaderValue(d.shader,d.windowTimeUniform,&windowTime,SHADER_UNIFORM_FLOAT);
     const int season=winter;
     SetShaderValue(d.shader,d.winterUniform,&season,SHADER_UNIFORM_INT);
     highQuality=highQuality&&d.shadow.id!=0&&phase!=DayPhase::Night;

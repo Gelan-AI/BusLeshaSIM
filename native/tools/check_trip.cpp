@@ -88,6 +88,21 @@ int main(int argc,char** argv) {
     }
 
     {
+        Trip city(map.routes.front(),buses[0]);
+        for(int i=0;i<120;++i) {
+            city.speed=49.99f/3.6f;
+            city.update(.012f,{false,false,1.f});
+        }
+        assert(std::abs(city.roll)<.00001f);
+        for(int i=0;i<120;++i) {
+            city.speed=58.f/3.6f;
+            city.update(.012f,{false,false,1.f});
+        }
+        assert(std::abs(city.roll)>.045f);
+        std::cout<<"Turns lean only above 50 km/h\n";
+    }
+
+    {
         Trip jumping(map.routes.front(),buses[0]);
         jumping.passengers=4;
         jumping.damage=.32f;

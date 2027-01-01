@@ -391,9 +391,12 @@ void Trip::update(float dt,Inputs input) {
     }
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
     collisionYaw*=std::exp(-dt*2.0f);
-    const float topAngle=std::min(.99f,std::atan((bus.wheelbase*11.8f)/std::max(1.0f,speed*speed)));
+    constexpr float leanStart=50.f/3.6f;
+    const float lowSpeedSteering=std::clamp((leanStart-speed)/(18.f/3.6f),0.f,1.f);
+    const float topAngle=std::min(.99f+.075f*lowSpeedSteering,
+        std::atan(bus.wheelbase*(11.8f+1.6f*lowSpeedSteering)/std::max(1.f,speed*speed)));
     const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
-    const float steeringRate=(std::abs(steerTarget)>.001f?7.2f:5.0f)*dt;
+    const float steeringRate=(std::abs(steerTarget)>.001f?7.2f+3.1f*lowSpeedSteering:5.0f+2.f*lowSpeedSteering)*dt;
     steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
     if(doors){speed=0;tireSlip=roll=rollSpeed=0.f;updateNavigation();return;}
 
@@ -419,7 +422,7 @@ void Trip::update(float dt,Inputs input) {
     const float wet=winter?0.f:std::clamp(input.wet,0.f,1.f);
     const float patches=.55f*std::sin(position.x*.068f+std::sin(position.z*.087f)*1.8f)+
                         .45f*std::sin(position.z*.135f-position.x*.023f);
-    const float grip=6.9f-1.65f*iceGrip-wet*(2.5f+.95f*patches+std::min(1.f,speed*.045f)*.66f);
+    const float grip=6.9f+.88f*lowSpeedSteering*(1.f-iceGrip)*(1.f-wet)-1.65f*iceGrip-wet*(2.5f+.95f*patches+std::min(1.f,speed*.045f)*.66f);
     const float overload=falling?0.f:std::max(0.f,demand-grip);
     const float slipTarget=std::clamp(overload*.16f+std::abs(lateralSpeed)*.055f,0.f,1.f);
     tireSlip=std::lerp(tireSlip,slipTarget,1.f-std::exp(-dt*(slipTarget>tireSlip?4.6f:3.2f)));
@@ -432,11 +435,11 @@ void Trip::update(float dt,Inputs input) {
         lateralSpeed=std::lerp(lateralSpeed,targetSlide,1.f-std::exp(-dt*build));
         const float lateralForce=std::copysign(std::min(demand,grip),steering);
         const float recovering=(previousSlide-lateralSpeed)/dt;
-        const float rollFactor=std::clamp((speed-7.5f)/7.f,0.f,1.f);
+        const float rollFactor=std::clamp((speed-leanStart)/(13.f/3.6f),0.f,1.f);
         const float lean=std::clamp(lateralForce*.040f+recovering*.057f,-.82f,.82f)*rollFactor;
         rollSpeed+=(21.f*(lean-roll)-5.8f*rollSpeed)*dt;
         roll+=rollSpeed*dt;
-        if(speed>13.f&&std::abs(roll)>.57f&&roll*rollSpeed>0.f&&
+        if(speed>leanStart&&std::abs(roll)>.57f&&roll*rollSpeed>0.f&&
            (tireSlip>.46f||std::abs(previousSlide)>3.6f)) {
             tipped=true;
             const auto forward=headingVector(yaw);
