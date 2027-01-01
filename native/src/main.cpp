@@ -379,7 +379,7 @@ public:
         mouseLook=true;
         traffic=std::make_unique<Traffic>(map,trip->route);
         lastArrival=-1;seenCrash=0;notedViolations=0;seenTickets=0;patrolCall=0;
-        rain=rainTarget=GetRandomValue(0,99)<28?.72f:0.f;
+        rain=rainTarget=0.f;
         weatherTime=rainClock=0.f;
         nextWeather=float(GetRandomValue(100,260));previousPolice=Traffic::Police::None;
         audio.reset();

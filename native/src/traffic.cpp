@@ -881,9 +881,11 @@ void Traffic::updatePeople(const Trip& trip,float dt) {
                 person.phase=WalkPhase::AlongPath;
                 person.finish=person.position;
             } else {
-                person.yaw=angle(difference);
+                const float turn=angleDiff(person.yaw,angle(difference));
+                person.yaw+=std::clamp(turn,-dt*5.2f,dt*5.2f);
+                const float walked=length(next-person.position);
                 person.position=next;
-                person.step+=dt*8.f;
+                person.step=std::fmod(person.step+walked*4.85f,6.2831853f);
             }
         } else person.step=0;
         if(trip.elevated||trip.falling||trip.speed<.75f)continue;

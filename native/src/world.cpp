@@ -56,8 +56,8 @@ void main(){
         float arm=smoothstep(.15,.23,abs(displaced.x))*smoothstep(.76,1.,displaced.y);
         float leg=1.-smoothstep(.7,1.,displaced.y);
         float stride=sign(displaced.x)*gait.y;
-        displaced.z+=stride*(leg*(.95-displaced.y)*.21-arm*max(0.,1.4-displaced.y)*.23);
-        displaced.y+=leg*max(0.,stride)*.046;
+        displaced.z+=stride*(leg*(.95-displaced.y)*.26-arm*max(0.,1.4-displaced.y)*.19);
+        displaced.y+=leg*leg*max(0.,stride)*.082;
     }
     if(carExtents.x>0.){
         vec2 side=vertexPosition.xz/carExtents;
@@ -1874,10 +1874,10 @@ struct World::Data {
     }
     void tree(Batch& batch,Point p,float h,std::uint32_t hash)const {
         const float floor=height(p)-.08f;
-        if(hash%5==1) {
+        if(hash%12==1||(winter&&hash%12<4)) {
             box(batch[Plain],v3(p,floor+h*.39f),{.18f,h*.78f,.18f},{91,81,62,255});
             for(int tier=0;tier<5;++tier) {
-                const auto color=shift(Color{53,79,64,255},.84f+random(hash+tier)*.23f);
+                const auto color=shift(winter?Color{138,159,153,255}:Color{53,79,64,255},.84f+random(hash+tier)*.23f);
                 const float y=floor+h*(.15f+tier*.16f);
                 const float radius=h*(.24f-tier*.036f);
                 const Vector3 apex=v3(p,y+h*.32f);
@@ -1887,9 +1887,7 @@ struct World::Data {
                         return v3(p+Point{std::cos(angle),std::sin(angle)}*(radius*scale),y+lift);
                     };
                     batch[Plain].tri(rim(face,0.f,1.f),rim(face+1,0.f,1.f),apex,{0,0},{1,0},{.5f,1},color);
-                    const float cap=h*.035f;
-                    batch[Roof].tri(rim(face,cap,.90f),rim(face+1,cap,.90f),v3(p,apex.y+.014f),
-                                    {0,0},{1,0},{.5f,1},color);
+
                 }
             }
             return;
@@ -2846,7 +2844,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
     const Point view=unit({d.camera.target.x-d.camera.position.x,d.camera.target.z-d.camera.position.z});
     const auto p=trip.position;
-    if(d.basicGraphics&&d.winter!=winter) {
+    if(d.winter!=winter) {
         for(auto& [key,chunk]:d.chunks)chunk.release();
         d.chunks.clear();
         d.entryWarmup=true;
