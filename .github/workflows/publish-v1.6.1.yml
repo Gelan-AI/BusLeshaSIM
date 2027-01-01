@@ -1,0 +1,37 @@
+name: Publish v1.6.1
+on:
+  push:
+    branches: [publish/v1.6.1]
+    paths: [.github/workflows/publish-v1.6.1.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 2211b2735a29f73ddbbe0c747f914bf851b91dbc
+      BUILD_RUN: '53125226926'
+      ARTIFACT: '18396600473'
+      ARTIFACT_DIGEST: 9887b00228de67bd30574100ceb1cc4c99695be22f2f028ceb450e1b278c4311
+    steps:
+      - name: Verify and publish the Windows x64 build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$ARTIFACT_DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          Исправлен запуск при отказе основного и совместимого шейдеров города. Игра автоматически переходит на базовую отрисовку, сохраняющую дороги, разметку и объекты. Освещение, текстуры земли и некоторые анимации в этом режиме упрощены.
+
+          Для принудительного запуска с базовой отрисовкой добавьте параметр `--safe-graphics`. Самостоятельный EXE для Windows x64 содержит все игровые ресурсы. ZIP дополнительно включает инструкцию и лицензии.
+          NOTES
+          gh release create v1.6.1 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "НКЗ.ТРАНЗИТ v1.6.1" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
