@@ -1,0 +1,29 @@
+name: Publish v1.6.4
+on:
+  push:
+    branches: [publish/v1.6.4]
+    paths: [.github/workflows/publish-v1.6.4.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: cb593d4da2acde64404f4a2f4396b5082d642e9d
+      BUILD_RUN: '53130569264'
+      ARTIFACT: '18396709699'
+      DIGEST: 00445f686735b64638ede021e1ea94cc08ee6295d1f57255543ee65b56069b33
+    steps:
+      - name: Verify and publish the Windows x64 build
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          gh release create v1.6.4 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "НКЗ.ТРАНЗИТ v1.6.4" --notes "Руль реагирует быстрее. Рейсы начинаются на сухой дороге, а зимой сцепление дополнительно снижается только на льду. У елей убраны мерцающие наложения, зимой елей больше. Шаг привязан к пройденному расстоянию, пешеходы плавнее меняют направление." NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
