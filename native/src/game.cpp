@@ -374,9 +374,9 @@ void Trip::update(float dt,Inputs input) {
     }
     slideVelocity=slideVelocity*std::exp(-dt*2.7f);
     collisionYaw*=std::exp(-dt*2.0f);
-    const float topAngle=std::min(.83f,std::atan((bus.wheelbase*11.2f)/std::max(1.0f,speed*speed)));
+    const float topAngle=std::min(.93f,std::atan((bus.wheelbase*11.2f)/std::max(1.0f,speed*speed)));
     const float steerTarget=std::clamp(input.steer,-1.f,1.f)*topAngle;
-    const float steeringRate=(std::abs(steerTarget)>.001f?3.6f:2.9f)*dt;
+    const float steeringRate=(std::abs(steerTarget)>.001f?5.8f:4.2f)*dt;
     steering+=std::clamp(steerTarget-steering,-steeringRate,steeringRate);
     if(doors){speed=0;tireSlip=roll=rollSpeed=0.f;updateNavigation();return;}
 

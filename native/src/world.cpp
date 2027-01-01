@@ -32,6 +32,7 @@ const char* materials[]={"panel","plaster","brickwall","office","asphalt","concr
                          "roof","brick","glass","leaves","paintblue","paintivory","roofdark","water",
                          "photo-station","photo-theatre","photo-fortress","photo-museum","photo-cathedral",
                          "photo-metal","photo-metallurgov6","photo-kirova","photo-rubber"};
+// Avoid identifiers that GLSL extensions introduce as keywords, such as patch.
 const char* const vertexShader=R"(#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -152,8 +153,8 @@ vec3 filmic(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 vec3 groundColor(int cover,vec2 p,vec2 mx,vec2 my) {
     if(cover<=1){
         vec3 lawn=textureGrad(grassMaterial,p/6.,mx/6.,my/6.).rgb;
-        float patch=textureGrad(grassMaterial,p.yx/29.,mx.yx/29.,my.yx/29.).g;
-        return lawn*vec3(.69,1.,.72)*(.63+patch*.65);
+        float grassVariation=textureGrad(grassMaterial,p.yx/29.,mx.yx/29.,my.yx/29.).g;
+        return lawn*vec3(.69,1.,.72)*(.63+grassVariation*.65);
     }
     if(cover==2||cover==5)return textureGrad(gravelMaterial,p/8.,mx/8.,my/8.).rgb*(cover==2?.55:.66);
     if(cover==3){
@@ -216,11 +217,11 @@ void main(){
     }
     if(winter==1 && roadPaint==0 && gait.x==0.){
         vec2 snowPoint=worldPos.xz;
-        float patch=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
+        float snowVariation=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
                     .45*sin(snowPoint.y*.135-snowPoint.x*.023);
         float ripples=sin(snowPoint.x*1.83+sin(snowPoint.y*.87))*sin(snowPoint.y*1.38+sin(snowPoint.x*.68));
         float crystals=.95+.029*ripples*(1.-smoothstep(24.,150.,length(cameraPos-worldPos)));
-        float ice=smoothstep(.23,.72,patch);
+        float ice=smoothstep(.23,.72,snowVariation);
         if(groundTile.z>0. || snowSurface!=0 || foliage==1) {
             float road=max(pavement,snowSurface==2?1.:0.);
             float snow=road>.5?.14+ice*.37:foliage==1?.62:snowSurface==1?.84:.88;
@@ -358,11 +359,11 @@ void main(){
         texel.rgb=vec3(.12,.18,.26)*(.63+dot(texel.rgb,vec3(.21,.72,.07))*.69);
     if(winter==1 && roadPaint==0 && gait.x==0.){
         vec2 snowPoint=worldPos.xz;
-        float patch=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
+        float snowVariation=.55*sin(snowPoint.x*.068+sin(snowPoint.y*.087)*1.8)+
                     .45*sin(snowPoint.y*.135-snowPoint.x*.023);
         float ripples=sin(snowPoint.x*1.83+sin(snowPoint.y*.87))*sin(snowPoint.y*1.38+sin(snowPoint.x*.68));
         float crystals=.95+.029*ripples*(1.-smoothstep(24.,150.,length(cameraPos-worldPos)));
-        float ice=smoothstep(.23,.72,patch);
+        float ice=smoothstep(.23,.72,snowVariation);
         if(groundTile.z>0. || snowSurface!=0 || foliage==1) {
             float road=max(pavement,snowSurface==2?1.:0.);
             float snow=road>.5?.14+ice*.37:foliage==1?.62:snowSurface==1?.84:.88;
@@ -1109,11 +1110,16 @@ struct World::Data {
     bool entryWarmup=true;
 
     explicit Data(const Map& data,const Assets& root,bool compatibility,bool basic):map(data),passengers(root) {
-        if(!basic&&!compatibility)shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+        if(!basic&&!compatibility) {
+            TraceLog(LOG_INFO,"NKZ: Compiling the primary city shaders");
+            shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+            if(customShaderValid(shader))TraceLog(LOG_INFO,"NKZ: Primary city shaders linked");
+        }
         if(!basic&&!customShaderValid(shader)) {
             compatibility=true;
             TraceLog(LOG_WARNING,"Using the compatible city renderer");
             shader=LoadShaderFromMemory(vertexShader,compatibleFragment);
+            if(customShaderValid(shader))TraceLog(LOG_INFO,"NKZ: Compatible city shaders linked");
         }
         basicGraphics=!customShaderValid(shader);
         if(basicGraphics) {
@@ -2438,7 +2444,7 @@ struct World::Data {
         }
     }
     void busSegment(const Trip& trip,Point position,float yaw,float floor,float slope,float length,
-                    std::span<const float> axles,Mesh skirt,bool cab,bool tail) {
+                    std::span<const float> axles,Mesh skirt,bool cab,bool tail,bool preview) {
         const Point f{std::sin(yaw),std::cos(yaw)},r=rightOf(f);
         const float nose=length*.5f,half=trip.bus.width*.5f,h=trip.bus.height;
         const Color paint=shift(trip.bus.paint,1-.285f*trip.damage),roof=trip.bus.roof,accent=trip.bus.accent;
@@ -2652,20 +2658,20 @@ struct World::Data {
                      mark%3==0?Color{134,141,148,255}:shift(frame,.64f),Plain);
             }
         }
-        if(!trip.falling)groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
+        if(!preview&&!trip.falling)groundShadow(position+Point{.34f,.23f},drivingY(position),trip.bus.width*1.48f,length*1.13f,yaw,1.f);
         if(tail) {
             const auto outlet=transform(0.f,h*.62f,-nose*.72f);
             smoke({outlet.x,outlet.z},outlet.y,trip.damage,f*trip.signedSpeed());
         }
     }
-    void bus(const Trip& trip) {
+    void bus(const Trip& trip,bool preview=false) {
         const auto id=std::size_t(&trip.bus-buses.data());
         const auto& bus=trip.bus;
         const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
         const std::array<float,2> front{bus.rearAxle,bus.rearAxle+bus.wheelbase};
         const float center=trip.heightKnown?trip.height:drivingY(trip.position);
         auto roadAt=[&](Point point) {
-            if(trip.falling)return center;
+            if(preview||trip.falling)return center;
             float contact=drivingY(point);
             if(trip.heightKnown&&!trip.elevated&&contact>center+1.f)contact=height(point)+.028f;
             return std::clamp(contact,center-.48f,center+.48f);
@@ -2675,7 +2681,7 @@ struct World::Data {
         const float fallPitch=trip.falling?std::clamp(trip.verticalSpeed*.037f,-.46f,0.f)*(trip.reverse?-1.f:1.f):0.f;
         const float frontSlope=(frontRoad-rearRoad)/bus.wheelbase+fallPitch;
         const float floor=rearRoad-front[0]*frontSlope;
-        busSegment(trip,trip.position,trip.yaw,floor,frontSlope,bus.cabLength(),front,skirts[id][0],true,!bus.articulated());
+        busSegment(trip,trip.position,trip.yaw,floor,frontSlope,bus.cabLength(),front,skirts[id][0],true,!bus.articulated(),preview);
         if(!bus.articulated())return;
 
         const auto tail=trip.trailerPosition();
@@ -2687,7 +2693,7 @@ struct World::Data {
         // The trailer has one axle. Its other support is the front section's hitch.
         const float tailSlope=(hitchHeight-trailerRoad)/(hitchOffset-axle[0]);
         const float tailFloor=trailerRoad-axle[0]*tailSlope;
-        busSegment(trip,tail,trip.trailerYaw,tailFloor,tailSlope,bus.trailerLength(),axle,skirts[id][1],false,true);
+        busSegment(trip,tail,trip.trailerYaw,tailFloor,tailSlope,bus.trailerLength(),axle,skirts[id][1],false,true,preview);
 
         const auto connection=trip.hitch();
         const auto frontEnd=connection+forward*.42f,rearEnd=connection-tailForward*.36f;
@@ -2798,6 +2804,40 @@ Camera3D World::prepareView(const Trip& trip,float dt) {
     d.camera.target=Vector3Lerp(d.camera.target,look,smooth);
     d.snapCamera=false;
     return d.camera;
+}
+
+void World::drawBusPreview(RenderTexture2D target,const Route& route,std::size_t model) {
+    auto& d=*data;
+    const auto& bus=buses[model];
+    Trip trip(route,bus);
+    trip.position={};
+    trip.yaw=trip.trailerYaw=0.f;
+    trip.heightKnown=true;
+    const float center=bus.articulated()?-(bus.trailerLength()+.77f)*.5f:0.f;
+    const Camera3D preview{{17.f,8.f,center+10.f},{0.f,bus.height*.48f,center},
+                           {0.f,1.f,0.f},std::max(4.65f,bus.length*.43f),CAMERA_ORTHOGRAPHIC};
+    const Vector4 daylight{Sun.x,Sun.y,Sun.z,float(DayPhase::Day)}, lightsOff{};
+    const Vector3 noGround{};
+    const float off=0.f;
+    const int zero=0;
+    BeginTextureMode(target);
+    ClearBackground({24,30,28,255});
+    BeginMode3D(preview);
+    SetShaderValue(d.shader,d.cameraUniform,&preview.position,SHADER_UNIFORM_VEC3);
+    SetShaderValue(d.shader,d.daylightUniform,&daylight,SHADER_UNIFORM_VEC4);
+    SetShaderValue(d.shader,d.headLampUniform,&lightsOff,SHADER_UNIFORM_VEC4);
+    SetShaderValue(d.shader,d.shadowsUniform,&off,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(d.shader,d.rainUniform,&off,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(d.shader,d.waterUniform,&off,SHADER_UNIFORM_FLOAT);
+    SetShaderValue(d.shader,d.lampCountUniform,&zero,SHADER_UNIFORM_INT);
+    SetShaderValue(d.shader,d.winterUniform,&zero,SHADER_UNIFORM_INT);
+    SetShaderValue(d.shader,d.groundUniform,&noGround,SHADER_UNIFORM_VEC3);
+    d.groundShadow({0,center},-.05f,bus.width*1.65f,bus.length*1.18f,0.f);
+    rlDisableBackfaceCulling();
+    d.bus(trip,true);
+    rlEnableBackfaceCulling();
+    EndMode3D();
+    EndTextureMode();
 }
 
 void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDistance,Font signFont,bool highQuality,float rain,DayPhase phase,bool winter) {

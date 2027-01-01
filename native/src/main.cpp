@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <cstdarg>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -305,7 +307,8 @@ class Game {
     TopMap mapView;
     World world;
     GameAudio audio;
-    std::array<Texture2D,buses.size()> pictures{};
+    RenderTexture2D busPreview{};
+    int previewModel=-1,previewRoute=-1;
     std::array<Texture2D,3> skies{};
     Texture2D cabTexture{};
     Shader skyShader{};
@@ -338,10 +341,8 @@ public:
             highGraphics=false;
             viewDistance=650;
         }
-        for(std::size_t i=0;i<buses.size();i++) {
-            if(buses[i].photo[0])pictures[i]=assets.texture(buses[i].photo);
-            if(pictures[i].id)SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
-        }
+        busPreview=LoadRenderTexture(720,300);
+        SetTextureFilter(busPreview.texture,TEXTURE_FILTER_BILINEAR);
         cabTexture=assets.texture("cab.png");
         if(cabTexture.id)SetTextureFilter(cabTexture,TEXTURE_FILTER_BILINEAR);
         GenTextureMipmaps(&cabTexture);
@@ -365,7 +366,7 @@ public:
         mapView.fit(selected);
     }
     ~Game(){
-        for(auto& t:pictures)if(t.id)UnloadTexture(t);
+        UnloadRenderTexture(busPreview);
         UnloadTexture(cabTexture);
         for(const auto& sky:skies)if(sky.id)UnloadTexture(sky);
         if(skyView>=0)UnloadShader(skyShader);
@@ -721,28 +722,9 @@ public:
         Rectangle vehicle{43,599,373,150};
         panel(vehicle,{24,30,28,255});
         const auto& b=buses[model];
-        Texture2D photo=pictures[model];
-        if(photo.id){
-            const auto magnification=std::min(286.f/photo.width,126.f/photo.height);
-            const float width=photo.width*magnification,height=photo.height*magnification;
-            DrawTexturePro(photo,{0,0,float(photo.width),float(photo.height)},{411-width,603+(128-height)*.5f,width,height},{0,0},0,WHITE);
-        }
-        else {
-            const bool van=b.body==BusBody::Minibus;
-            const float length=van?162.f:b.articulated()?236.f:194.f;
-            const float x=397.f-length,y=van?619.f:610.f,h=van?66.f:77.f;
-            roundBox({x,y,length,h},b.paint,van?13:7);
-            roundBox({x+8,y+7,length-17,h*.42f},{48,68,85,255},van?7:4);
-            for(float position=.22f;position<.9f;position+=.18f)
-                DrawRectangleRec({x+length*position,y+7,2,h*.46f},b.paint);
-            DrawRectangleRec({x+2,y+h*.63f,length-3,h*.10f},b.accent);
-            for(float position:{.21f,.78f}){
-                const Vector2 wheel{x+length*position,y+h-4.f};
-                DrawCircleV(wheel,12,{27,31,35,255});
-                DrawCircleV(wheel,5,{118,128,136,255});
-            }
-            if(b.articulated())DrawRectangleRec({x+length*.43f,y+2,9,h-7},{43,47,51,255});
-        }
+        const auto texture=busPreview.texture;
+        DrawTexturePro(texture,{0,0,float(texture.width),-float(texture.height)},
+                       {108,601,305,127},{0,0},0,WHITE);
         DrawRectangleGradientH(44,600,183,148,{24,30,28,255},{24,30,28,0});
         DrawRectangleGradientV(44,683,371,64,{20,25,24,0},{20,25,24,249});
         for(int i=0;i<int(buses.size());i++) {
@@ -990,6 +972,11 @@ public:
         if(ui.button({525,550,551,51},"В диспетчерскую",done))returnMenu();
     }
     void draw(float dt){
+        if(!trip&&(previewModel!=model||previewRoute!=selected)) {
+            world.drawBusPreview(busPreview,map.routes[selected],std::size_t(model));
+            previewModel=model;
+            previewRoute=selected;
+        }
         BeginDrawing();ClearBackground(back);
         if(trip&&screen!=Screen::RouteMap){
             const float step=screen==Screen::Trip?dt:0.f;
@@ -1011,6 +998,20 @@ void installStartupDiagnostics();
 void showStartupError(const char* message);
 #endif
 
+namespace {
+std::ofstream graphicsLog;
+
+void startupTrace(int level,const char* format,va_list args) {
+    char message[4096]{};
+    std::vsnprintf(message,sizeof message,format,args);
+    if(graphicsLog.is_open()) {
+        graphicsLog << message << '\n';
+        graphicsLog.flush();
+    }
+    if(level>=LOG_WARNING)std::fprintf(stderr,"%s\n",message);
+}
+}
+
 int main(int argc,char** argv) {
     bool software=false,noAudio=false,compatibility=false,basic=false;
     for(int i=1;i<argc;++i) {
@@ -1020,7 +1021,11 @@ int main(int argc,char** argv) {
         if(option=="--compatible-graphics")compatibility=true;
         if(option=="--safe-graphics")basic=true;
     }
-    SetTraceLogLevel(LOG_WARNING);
+    std::error_code logError;
+    const auto logDirectory=std::filesystem::temp_directory_path(logError);
+    if(!logError)graphicsLog.open(logDirectory/"NKZ-Transit-graphics.log",std::ios::trunc);
+    SetTraceLogCallback(startupTrace);
+    SetTraceLogLevel(LOG_INFO);
 #ifdef _WIN32
     installStartupDiagnostics();
 #endif
@@ -1057,6 +1062,8 @@ int main(int argc,char** argv) {
         const Map map(resources.read("novokuznetsk.nkz"));
         stage="Графика и звук";
         Game game(map,resources,software,noAudio,compatibility,basic);
+        SetTraceLogLevel(LOG_WARNING);
+        graphicsLog.close();
         stage="Game loop";
         while(!WindowShouldClose()){
             float dt=std::min(.25f,GetFrameTime());
