@@ -66,7 +66,8 @@ public:
 Map::Map(std::span<const unsigned char> bytes) {
     Reader in(bytes);
     char signature[8];in.bytes(signature,8);
-    const bool hasSurvey=std::memcmp(signature,"NKZMAP05",8)==0;
+    const bool hasStops=std::memcmp(signature,"NKZMAP06",8)==0;
+    const bool hasSurvey=hasStops||std::memcmp(signature,"NKZMAP05",8)==0;
     const bool hasSigns=hasSurvey||std::memcmp(signature,"NKZMAP04",8)==0;
     if(!hasSigns&&std::memcmp(signature,"NKZMAP03",8)!=0)throw std::runtime_error("Unsupported map data.");
     terrain.x=in.get<int>();terrain.z=in.get<int>();terrain.step=in.get<int>();
@@ -104,6 +105,10 @@ Map::Map(std::span<const unsigned char> bytes) {
         }
     }
     if(hasSurvey){walkways=in.layer();grounds=in.layer();extraRoads=in.layer();}
+    if(hasStops){
+        cityStops.resize(in.count(12000));
+        for(auto& stop:cityStops){stop.name=in.text();stop.point=in.point();}
+    }
 }
 
 float Terrain::at(Point p) const {
@@ -148,7 +153,7 @@ std::string Route::street(float at) const {
     return p==streets.begin()?"Новокузнецк":std::prev(p)->name;
 }
 
-const std::array<Bus,11> buses{{
+const std::array<Bus,23> buses{{
     {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,2.50f,2.88f,5.96f,-2.36f,0,94,1.75f,12800,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
     {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,2.50f,3.05f,5.82f,-2.35f,0,101,1.85f,12450,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
     {"ПАЗ «Вектор NEXT»","Средний","paz.jpg",8.8f,2.41f,2.91f,4.76f,-2.36f,0,112,2.1f,7450,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
@@ -160,13 +165,31 @@ const std::array<Bus,11> buses{{
     {"ЛиАЗ-5256.53","Большой высокопольный","liaz5256.jpg",11.40f,2.50f,3.06f,5.84f,-2.42f,0,90,1.67f,11100,117,{222,224,202,255},{218,224,211,255},{59,108,89,255},BusBody::LiazClassic},
     {"ПАЗ-32054","Малый высокопольный","paz32054.jpg",7.00f,2.50f,2.97f,3.60f,-1.90f,0,89,1.82f,5080,41,{222,222,210,255},{221,218,206,255},{37,103,158,255},BusBody::PazClassic},
     {"ЛиАЗ-6212.00","Высокопольный · сочленённый","liaz6212.jpg",17.64f,2.50f,3.08f,5.84f,-3.04f,10.36f,85,1.52f,16340,178,{207,220,217,255},{209,219,218,255},{36,113,84,255},BusBody::LiazClassic},
+    {"Volgabus-6271.G2","Сочленённый · 3 оси","",18.02f,2.50f,3.31f,5.92f,-2.95f,10.15f,89,1.55f,16900,180,{235,237,239,255},{213,222,230,255},{51,111,190,255}},
+    {"МАЗ-206.086","Средний низкопольный","",8.65f,2.50f,2.93f,4.27f,-2.12f,0,94,1.82f,7900,72,{78,137,123,255},{222,227,216,255},{220,232,189,255}},
+    {"МАЗ-103.465","Большой городской","",11.99f,2.50f,3.10f,6.14f,-2.46f,0,97,1.64f,10900,100,{218,214,178,255},{225,225,209,255},{73,96,124,255}},
+    {"ПАЗ-4234-04","Средний высокопольный","",8.16f,2.50f,2.96f,4.34f,-2.06f,0,92,1.69f,5840,50,{229,225,201,255},{227,228,215,255},{45,96,143,255},BusBody::PazClassic},
+    {"ПАЗ-320412-05","Средний · Вектор","",8.56f,2.41f,2.88f,4.70f,-2.17f,0,103,1.98f,6300,60,{208,215,225,255},{216,225,229,255},{103,118,74,255}},
+    {"ПАЗ Citymax 9","Средний низкопольный","",9.75f,2.52f,3.15f,4.85f,-2.21f,0,99,1.95f,9450,77,{217,227,233,255},{213,224,225,255},{30,119,164,255}},
+    {"Lotos-206","Средний низкопольный","",8.60f,2.50f,3.10f,4.28f,-2.15f,0,95,1.77f,7900,72,{81,161,151,255},{212,232,220,255},{42,108,109,255}},
+    {"Zhong Tong LCK6860HGN","Средний городской","",8.69f,2.45f,3.10f,4.30f,-2.12f,0,97,1.80f,8220,66,{217,220,225,255},{221,226,228,255},{45,132,122,255}},
+    {"ГАЗель NEXT A65R35","Маршрутка · 16 мест","",6.42f,2.07f,2.74f,3.75f,-1.92f,0,117,2.24f,2920,16,{228,225,205,255},{231,229,215,255},{213,162,63,255},BusBody::Minibus},
+    {"Ford Transit 136T460","Микроавтобус","",6.39f,2.06f,2.71f,3.75f,-1.90f,0,122,2.31f,3040,18,{218,224,230,255},{226,230,233,255},{60,111,152,255},BusBody::Minibus},
+    {"Луидор-223685 Sprinter","Микроавтобус","",6.97f,2.02f,2.76f,4.32f,-2.14f,0,125,2.36f,3210,19,{213,218,225,255},{224,230,233,255},{78,87,104,255},BusBody::Minibus},
+    {"Неман-420224-511","Малый · IVECO Daily","",7.80f,2.30f,2.93f,4.24f,-2.11f,0,106,2.09f,5350,32,{224,224,214,255},{229,228,220,255},{61,111,168,255}}
 }};
 
 namespace {
 Point headingVector(float direction) { return {std::sin(direction),std::cos(direction)}; }
-float baySpacing(float length) {return (length-.58f)/std::max(3,int(length/1.68f));}
+float baySpacing(float length) {return (length-.58f)/doorBayCount(length);}
 }
-float frontDoorCenter(float length) {return (length-.58f-baySpacing(length))*.5f;}
+int doorBayCount(float length) {return std::max(3,int(length/1.68f));}
+float doorBayCenter(float length,int bay) {return -length*.5f+.29f+(bay+.5f)*baySpacing(length);}
+bool doorBay(float length,bool cab,bool tail,int bay) {
+    const int count=doorBayCount(length);
+    if(length<7.f)return cab&&bay==count/2;
+    return (cab&&bay==count-1)||(bay==count/2&&length>7.f)||(tail&&bay==0&&length>9.9f);
+}
 float frontDoorWidth(float length) {return baySpacing(length)-.16f;}
 Trip::Trip(const Route& r,const Bus& b):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),trailerYaw(yaw) {
     position=position+rightOf(headingVector(yaw))*1.8f;
@@ -201,29 +224,40 @@ std::string Trip::toggleDoors(std::span<const Point> waiting,std::span<const Poi
         speed=0;doors=true;exchanging=true;ready=false;
         totalOff=remainingOff=alightCount();
         totalOn=remainingOn=std::min(queued(),bus.capacity-passengers+remainingOff);
-        const auto door=frontDoor();
-        const auto forward=headingVector(yaw);
-        const auto side=rightOf(forward);
-        const auto inside=door-side*.97f-forward*.24f;
-        const auto platform=stop().shelter(headingVector(route.heading(stop().at)));
+        struct BoardingPoint {Point inside,door,curb;};
+        std::vector<BoardingPoint> portals;
+        const auto routeForward=headingVector(route.heading(stop().at));
+        const auto routeSide=rightOf(routeForward);
+        const auto platform=stop().shelter(routeForward);
+        auto addSection=[&](Point center,float angle,float length,bool cab,bool tail){
+            const auto forward=headingVector(angle),side=rightOf(forward);
+            for(int bay=0;bay<doorBayCount(length);++bay) {
+                if(!doorBay(length,cab,tail,bay))continue;
+                const auto doorstep=center+forward*doorBayCenter(length,bay);
+                const auto door=doorstep+side*(bus.width*.5f+.08f);
+                const auto curb=platform+routeForward*dot(door-platform,routeForward)+routeSide*.12f;
+                portals.push_back({door-side*.99f,door,curb});
+            }
+        };
+        addSection(position,yaw,bus.cabLength(),true,!bus.articulated());
+        if(bus.articulated())addSection(trailerPosition(),trailerYaw,bus.trailerLength(),false,true);
+        const int doorCount=int(portals.size());
         for(int i=0;i<totalOff;++i) {
-            const auto street=exits.empty()?platform+forward*(8.f+(i%6)*1.6f)+side*1.25f:exits[i%exits.size()];
-            riders.push_back({inside,door,platform,street,platform,elapsed+.55f+i*.65f,0,index*11+i+4,true});
+            const auto& portal=portals[i%doorCount];
+            const auto street=exits.empty()?portal.curb+routeForward*(8.f+(i%6)*1.6f)+routeSide*1.25f:exits[i%exits.size()];
+            const float start=elapsed+.55f+(i/doorCount)*.65f;
+            riders.push_back({portal.inside,portal.door,portal.curb,street,portal.curb,start,.75f,index*11+i+4,true});
         }
-        const float boardingStart=.75f+totalOff*.65f+(totalOff?1.65f:0.f);
-        float lead=0;
+        const float boardingStart=.75f+std::ceil(float(totalOff)/doorCount)*.65f+(totalOff?1.65f:0.f);
         for(int i=0;i<totalOn;++i) {
+            const auto& portal=portals[i%doorCount];
             const auto queuePoint=i<int(waiting.size())?waiting[i]:waitingRider(i);
-            lead=std::max(lead,(length(queuePoint-platform)+length(platform-door))/1.85f+.65f);
-            riders.push_back({inside,door,queuePoint,{},platform,elapsed+boardingStart+i*.72f,lead,index*11+i,false});
+            const float lead=(length(queuePoint-portal.curb)+length(portal.curb-portal.door))/1.85f+.65f;
+            riders.push_back({portal.inside,portal.door,queuePoint,{},portal.curb,
+                              elapsed+boardingStart+(i/doorCount)*.72f,lead,index*11+i,false});
         }
     }
     return {};
-}
-Point Trip::frontDoor() const {
-    const auto forward=headingVector(yaw);
-    return position+forward*frontDoorCenter(bus.cabLength())
-                   +rightOf(forward)*(bus.width*.5f+.09f);
 }
 Point Trip::waitingRider(int i) const {
     const auto forward=headingVector(route.heading(stop().at));
@@ -379,7 +413,8 @@ void Trip::update(float dt,Inputs input) {
         lateralSpeed=std::lerp(lateralSpeed,targetSlide,1.f-std::exp(-dt*build));
         const float lateralForce=std::copysign(std::min(demand,grip),steering);
         const float recovering=(previousSlide-lateralSpeed)/dt;
-        const float lean=std::clamp(lateralForce*.040f+recovering*.057f,-.82f,.82f);
+        const float rollFactor=std::clamp((speed-7.5f)/7.f,0.f,1.f);
+        const float lean=std::clamp(lateralForce*.040f+recovering*.057f,-.82f,.82f)*rollFactor;
         rollSpeed+=(21.f*(lean-roll)-5.8f*rollSpeed)*dt;
         roll+=rollSpeed*dt;
         if(speed>13.f&&std::abs(roll)>.57f&&roll*rollSpeed>0.f&&

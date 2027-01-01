@@ -333,6 +333,38 @@ def additional_streets(streets, road_grid):
             road_grid.add(kind,a,b)
             yield kind, 0, bounds([a,b]), [a,b]
 
+def surveyed_bus_stops(files, route_rows, extra):
+    stops = defaultdict(list)
+
+    def add(name, point):
+        name = name.strip()
+        key = ' '.join(name.casefold().replace('ё','е').split())
+        if key and all(math.dist(position, point) > 85 for _, position in stops[key]):
+            stops[key].append((name, point))
+
+    for row in route_rows:
+        for stop in row['stops']:
+            add(stop['name'], stop['platform'])
+    for path in files:
+        reader = gzip.open if path.suffix=='.gz' else open
+        with reader(path,'rb') as stream:
+            for _, element in ET.iterparse(stream,events=('end',)):
+                if element.tag=='node':
+                    tags={t.get('k'):t.get('v') for t in element.findall('tag')}
+                    if tags.get('highway')=='bus_stop' or (
+                        tags.get('public_transport') in {'platform','stop_position'} and tags.get('bus')=='yes'):
+                        add(tags.get('name',''),world(float(element.get('lon')),float(element.get('lat'))))
+                    element.clear()
+                elif element.tag in {'way','relation'}:
+                    element.clear()
+    if extra.exists():
+        for element in json.loads(extra.read_text())['elements']:
+            point=element.get('center',element)
+            if 'lon' in point:
+                add(element.get('tags',{}).get('name',''),world(point['lon'],point['lat']))
+    return sorted(item for entries in stops.values() for item in entries)
+
+
 def clear_street_lamps(props, grid):
     def clearance(point):
         return min((distance-ROAD_WIDTH[kind]*.5 for kind, _, distance, _, _ in grid.nearby(point, 11)),
@@ -469,15 +501,16 @@ def main():
     overview, detail, routes = map(load, ['overview','world','routes'])
     out.parent.mkdir(parents=True, exist_ok=True)
     w = Writer(out)
-    w.file.write(b'NKZMAP05')
+    w.file.write(b'NKZMAP06')
     w.values('iiiii', *GRID)
     data = terrain(read_images(inputs / 'height'))
     w.values(str(len(data))+'h', *data)
     shape = lambda raw: [(k, 0, 0, pts) for k, _, pts in raw]
     road = lambda raw: [(k, b, 0, pts) for k, b, _, pts in raw]
     osm=inputs/'osm'
-    exact, props, named_places, walkways, grounds, streets = buildings(
-        detail['buildings'], sorted([*osm.glob('*.osm'),*osm.glob('*.osm.gz')]))
+    extracts=sorted([*osm.glob('*.osm'),*osm.glob('*.osm.gz')])
+    exact, props, named_places, walkways, grounds, streets = buildings(detail['buildings'],extracts)
+    city_stops=surveyed_bus_stops(extracts,routes,source/'city-stops.json')
     additions=list(additional_streets(streets,RoadGrid(detail['roads'])))
     road_grid=RoadGrid(detail['roads']+additions+overview['roads'])
     adjust_platforms(routes,road_grid)
@@ -513,6 +546,11 @@ def main():
         w.values('fffffBB', x, z, yaw, height, width, mounted, theme)
     for layer in (walkways, grounds, road(additions)):
         w.layer(layer)
+    w.values('I',len(city_stops))
+    for name,position in city_stops:
+        w.text(name)
+        w.values('ff',*position)
+    print(f'{len(city_stops)} public bus stop locations')
     w.file.close()
     print(f'{out}: {out.stat().st_size:,} bytes')
     print(f'{len(exact)} buildings, {sum(b[2]>0 for b in exact)} surveyed heights, {len(props)} OSM props')

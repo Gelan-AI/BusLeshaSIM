@@ -4,6 +4,8 @@ Roads, buildings, land use, water, walking paths and mapped street furniture
 © OpenStreetMap contributors
 Open Database License 1.0, https://www.openstreetmap.org/copyright
 The surveyed extracts and their bounding boxes are listed in native/data/osm-survey.tsv.
+The stop layer combines the surveyed OpenStreetMap bus platforms with the existing routed stop dataset.
+Bus fleet references: https://fotobus.msk.ru/location/637 and https://fotobus.msk.ru/depot/33429.
 
 Bus service and route variants verified against the municipal timetable:
 МБУ «ЕЦОПП» Новокузнецка, http://kuzgortrans.ru/rasp/1

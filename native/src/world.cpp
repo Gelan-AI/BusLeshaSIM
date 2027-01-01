@@ -170,7 +170,7 @@ int groundId(ivec2 cell,ivec2 size) {
 void main(){
     float liquid=water;
     float d=distance(cameraPos,worldPos);
-    float lod=clamp(d*.0032-.07,0.,.75);
+    float lod=clamp(d*.0021-.14,0.,.53);
     vec2 sampleUv=uv+vec2(.02,.012)*tick*liquid;
     vec4 texel;
     vec2 properties=finish;
@@ -724,7 +724,7 @@ Mesh busTire() {
     }
     return g.upload();
 }
-Mesh busSkirt(float length,float width,float height,std::span<const float> axles,bool cab) {
+Mesh busSkirt(float length,float width,float height,std::span<const float> axles,bool cab,bool tail) {
     Geometry g;
     const float top=height*.50f,wall=width*.497f;
     const int steps=int(std::ceil(length/.085f));
@@ -740,7 +740,11 @@ Mesh busSkirt(float length,float width,float height,std::span<const float> axles
         const float a=std::lerp(-length*.5f+.033f,length*.5f-.033f,float(i)/steps);
         const float b=std::lerp(-length*.5f+.033f,length*.5f-.033f,float(i+1)/steps);
         for(float side:{-1.f,1.f}) {
-            if(cab&&side<0&&std::abs((a+b)*.5f-frontDoorCenter(length))<frontDoorWidth(length)*.5f)continue;
+            bool opening=false;
+            if(side<0)for(int bay=0;bay<doorBayCount(length);++bay)
+                if(doorBay(length,cab,tail,bay)&&std::abs((a+b)*.5f-doorBayCenter(length,bay))<frontDoorWidth(length)*.5f)
+                    opening=true;
+            if(opening)continue;
             const auto v0=Vector3{side*wall,bottom(a),a},v1=Vector3{side*wall,bottom(b),b};
             const auto t0=Vector3{side*wall,top,a},t1=Vector3{side*wall,top,b};
             const Vector2 aLow{a/3.2f,bottom(a)/1.4f},bLow{b/3.2f,bottom(b)/1.4f};
@@ -1127,7 +1131,7 @@ struct World::Data {
             if(!textures[i].id)continue;
             GenTextureMipmaps(&textures[i]);
             SetTextureFilter(textures[i],TEXTURE_FILTER_TRILINEAR);
-            SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_8X);
+            SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_16X);
             SetTextureWrap(textures[i],TEXTURE_WRAP_REPEAT);
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
         }
@@ -1155,10 +1159,10 @@ struct World::Data {
         for(std::size_t i=0;i<buses.size();i++) {
             const Bus& bus=buses[i];
             const std::array<float,2> fronts{bus.rearAxle,bus.rearAxle+bus.wheelbase};
-            skirts[i][0]=busSkirt(bus.cabLength(),bus.width,bus.height,fronts,true);
+            skirts[i][0]=busSkirt(bus.cabLength(),bus.width,bus.height,fronts,true,!bus.articulated());
             if(bus.articulated()) {
                 const std::array<float,1> tail{-bus.trailerLength()*.20f};
-                skirts[i][1]=busSkirt(bus.trailerLength(),bus.width,bus.height,tail,false);
+                skirts[i][1]=busSkirt(bus.trailerLength(),bus.width,bus.height,tail,false,true);
             }
         }
         Geometry sign;
@@ -1745,6 +1749,26 @@ struct World::Data {
     }
     void tree(Batch& batch,Point p,float h,std::uint32_t hash)const {
         const float floor=height(p)-.08f;
+        if(hash%5==1) {
+            box(batch[Plain],v3(p,floor+h*.39f),{.18f,h*.78f,.18f},{91,81,62,255});
+            for(int tier=0;tier<5;++tier) {
+                const auto color=shift(Color{53,79,64,255},.84f+random(hash+tier)*.23f);
+                const float y=floor+h*(.15f+tier*.16f);
+                const float radius=h*(.24f-tier*.036f);
+                const Vector3 apex=v3(p,y+h*.32f);
+                for(int face=0;face<9;++face) {
+                    const auto rim=[&](int side,float lift,float scale) {
+                        const float angle=side*pi*2.f/9.f;
+                        return v3(p+Point{std::cos(angle),std::sin(angle)}*(radius*scale),y+lift);
+                    };
+                    batch[Plain].tri(rim(face,0.f,1.f),rim(face+1,0.f,1.f),apex,{0,0},{1,0},{.5f,1},color);
+                    const float cap=h*.035f;
+                    batch[Roof].tri(rim(face,cap,.90f),rim(face+1,cap,.90f),v3(p,apex.y+.014f),
+                                    {0,0},{1,0},{.5f,1},color);
+                }
+            }
+            return;
+        }
         const bool birch=hash%3==0;
         const float half=h*(birch?.31f:.411f);
         const float u0=birch?.556f:.002f,u1=birch?.99f:.551f;
@@ -2292,6 +2316,7 @@ struct World::Data {
         const Color paint=shift(trip.bus.paint,1-.285f*trip.damage),roof=trip.bus.roof,accent=trip.bus.accent;
         const Color frame{39,48,54,255},glass{156,174,191,255};
         const Surface metal=paint.b>paint.r+30?PaintBlue:PaintIvory;
+        const bool van=cab&&trip.bus.body==BusBody::Minibus;
         const float pitch=std::atan(slope);
         const float sine=std::sin(pitch),cosine=std::cos(pitch);
         const float sideCos=std::cos(trip.roll),sideSin=std::sin(trip.roll);
@@ -2322,13 +2347,18 @@ struct World::Data {
             object(roundCube,mat,at(0,y,z),{w,height,depth},color,yaw,tilt);
         };
         auto wallBand=[&](float y,float width,float height,float depth,Color color,Surface mat) {
-            if(!cab){round(y,0,width,height,depth,color,mat);return;}
-            const float door=frontDoorCenter(length), opening=frontDoorWidth(length)*.5f;
-            const float rear=-depth*.5f,front=depth*.5f;
-            const float left=door-opening,right=door+opening;
-            part(0,y,(rear+left)*.5f,{width,height,left-rear},color,mat);
-            part(0,y,(front+right)*.5f,{width,height,front-right},color,mat);
-            part(-width*.33f,y,door,{width*.34f,height,opening*2.f},color,mat);
+            const float opening=frontDoorWidth(length)*.5f;
+            float last=-depth*.5f;
+            for(int bay=0;bay<doorBayCount(length);++bay) {
+                if(!doorBay(length,cab,tail,bay))continue;
+                const float door=doorBayCenter(length,bay);
+                const float left=door-opening,right=door+opening;
+                if(left>last)part(0,y,(last+left)*.5f,{width,height,left-last},color,mat);
+                part(-width*.33f,y,door,{width*.34f,height,opening*2.f},color,mat);
+                last=right;
+            }
+            const float front=depth*.5f-(van&&y>h*.64f?.71f:0.f);
+            if(front>last)part(0,y,(front+last)*.5f,{width,height,front-last},color,mat);
         };
         const Vector2 extents{half,nose},rigid{};
         const Vector4 crush{dents[1],dents[0],dents[2],dents[3]};
@@ -2339,14 +2369,22 @@ struct World::Data {
         wallBand(.74f,trip.bus.width-.65f,.59f,length-.14f,frame,Plain);
         wallBand(h*.548f,trip.bus.width-.095f,.27f,length-.11f,accent,PaintIvory);
         wallBand(h*.751f,trip.bus.width-.11f,h*.39f,length-.13f,frame,PaintIvory);
-        round(h*.966f,0,trip.bus.width-.071f,.235f,length-.14f,roof,PaintIvory);
+        round(h*.966f,van?-.36f:0.f,trip.bus.width-.071f,.235f,length-(van?.86f:.14f),roof,PaintIvory);
         round(h+.099f,-length*.10f,trip.bus.width*.61f,.21f,length*.39f,roof,PaintIvory);
         for(float z:{-1.f,1.f}){
             part(0,h+.143f,length*.33f*z,{1.04f,.092f,.74f},frame);
             part(0,h+.189f,length*.33f*z,{.96f,.077f,.68f},roof,PaintIvory);
         }
         for(int i=0;i<6;i++)part(0,h+.209f,-length*.19f+i*.145f,{1.14f,.011f,.027f},frame);
-        if(cab) {
+        if(van) {
+            round(.83f,nose-.31f,trip.bus.width-.15f,.63f,.73f,paint,metal);
+            round(.53f,nose-.012f,trip.bus.width-.11f,.18f,.18f,frame,Plain);
+            part(0,.84f,nose+.087f,{1.14f,.22f,.054f},frame);
+            part(0,.82f,nose+.118f,{.52f,.12f,.023f},{213,222,215,255});
+            object(roundCube,Glass,at(0,h*.685f,nose-.48f),{trip.bus.width*.85f,h*.39f,.08f},
+                   glass,yaw,MatrixMultiply(MatrixRotateX(-.37f),tilt));
+        }
+        if(cab&&!van) {
             const bool classic=trip.bus.body!=BusBody::Standard;
             const bool paz=trip.bus.body==BusBody::PazClassic;
             constexpr float bumperBase=.435f;
@@ -2376,12 +2414,7 @@ struct World::Data {
                     part(0,h*.911f,nose+.055f,{.76f,.22f,.025f},{39,46,48,255});
                 }
             }
-            const float door=frontDoorCenter(length),doorWidth=frontDoorWidth(length);
-            part(half*.56f,.40f,door,{half*.89f,.13f,doorWidth},frame);
-            part(half*.49f,h*.81f,door,{.15f,h*.046f,doorWidth*.9f},{233,220,181,255});
-            part(-half*.41f,.84f,door,{half*.64f,.24f,doorWidth*.62f},frame);
-            for(float edge:{-1.f,1.f})part(half-.018f,h*.547f,door+edge*doorWidth*.50f,
-                                             {.11f,h*.803f,.059f},frame);
+
         }
         if(tail) {
             // The skirt has open ends. One solid rear panel closes the seams
@@ -2427,19 +2460,21 @@ struct World::Data {
                 part(side*(half-.224f),.913f,-nose-.059f,{.219f,.246f,.071f},trip.speed<.5f?Color{246,51,42,255}:Color{167,58,50,255});
                 part(side*(half-.223f),1.087f,-nose-.056f,{.173f,.065f,.071f},{171,114,52,255});
             }
-            const int bays=std::max(3,int(length/1.68f));
+            const int bays=doorBayCount(length);
             const float spacing=(length-.58f)/bays;
             for(int i=0;i<bays;i++) {
                 const float z=-nose+.29f+(i+.5f)*spacing;
-                const bool door=side>0&&((cab&&i==bays-1)||(i==bays/2&&length>7)||(tail&&i==0&&length>9.9f));
+                const bool door=side>0&&doorBay(length,cab,tail,i);
+                if(van&&i==bays-1)continue;
                 if(!door) {
                     part(side*(half-.019f),h*.745f,z,{.043f,h*.313f,spacing-.132f},glass,Glass);
                     part(side*(half+.007f),h*.81f,z,{.014f,.039f,spacing-.228f},frame);
                 } else {
-                    const bool boarding=cab&&i==bays-1;
-                    if(!boarding)part(half-.006f,h*.533f,z,{.038f,h*.59f,spacing-.151f},frame);
+                    part(half*.56f,.40f,z,{half*.89f,.13f,frontDoorWidth(length)},frame);
+                    for(float edge:{-1.f,1.f})part(half-.018f,h*.547f,z+edge*frontDoorWidth(length)*.50f,
+                                                   {.11f,h*.803f,.059f},frame);
                     for(float wing:{-1.f,1.f}) {
-                        const float angle=boarding?wing*trip.doorAnimation*1.49f:0.f;
+                        const float angle=wing*trip.doorAnimation*1.49f;
                         const float w=(spacing-.15f)*.49f;
                         const float leaf=z+wing*w-wing*std::cos(angle)*w*.5f,x=half+std::abs(std::sin(angle))*w*.50f;
                         part(x,h*.646f,leaf,{.063f,h*.367f,w},glass,Glass,-angle);
@@ -2471,7 +2506,7 @@ struct World::Data {
                     part((z>0?-1.f:1.f)*(start+col*.043f),height-row*.036f,z,{.028f,.029f,.022f},amber);
             }
         };
-        if(cab)display(nose+.013f,h*.934f);
+        if(cab)display(nose-(van?.29f:-.013f),h*(van?.75f:.934f));
         if(tail)display(-nose-.027f,h*.909f);
         const auto& scars=cab?trip.dents:trip.tailDents;
         for(int zone=0;zone<4;zone++) {

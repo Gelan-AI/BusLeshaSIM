@@ -842,7 +842,20 @@ void Traffic::updatePeople(const Trip& trip,float dt) {
         const float distance=length(difference);
         if(distance>.06f) {
             const auto next=person.position+unit(difference)*std::min(distance,1.56f*dt);
-            if(person.phase!=WalkPhase::Cross&&onCarriageway(next)) {
+            Body crossingPerson{next,person.yaw,.26f,.26f};
+            auto bus=shape(trip);
+            bus.halfWidth+=.40f;
+            bus.halfLength+=.50f;
+            const auto displacement=forward*(trip.signedSpeed()*.85f);
+            auto approach=bus;
+            approach.position=bus.position+displacement*.5f;
+            approach.halfLength+=length(displacement)*.5f;
+            const auto trailer=trailerShape(trip);
+            if(!trip.falling&&!trip.elevated&&
+                (overlap(approach,crossingPerson).overlap>0.f||
+                 (trip.bus.articulated()&&overlap(trailer,crossingPerson).overlap>0.f))) {
+                person.step=0.f;
+            } else if(person.phase!=WalkPhase::Cross&&onCarriageway(next)) {
                 person.phase=WalkPhase::AlongPath;
                 person.finish=person.position;
             } else {

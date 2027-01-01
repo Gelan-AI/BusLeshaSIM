@@ -11,7 +11,7 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==41&&buses.size()==11);
+    assert(map.routes.size()==41&&buses.size()==23&&map.cityStops.size()>400);
     for (const char* number : {"2","8","18","24","23","25*","51*","59","66","67","82","91","345"})
         assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
     {
@@ -90,6 +90,25 @@ int main(int argc,char** argv) {
         assert(jumping.passengers==4&&jumping.damage==.32f&&!jumping.skipTo(1));
         assert(jumping.toggleDoors().empty()&&!jumping.skipTo(3));
         std::cout<<"Forward stop selection preserves trip state and requires closed doors\n";
+    }
+
+    {
+        Trip multiDoor(map.routes.front(),buses[6]);
+        assert(multiDoor.toggleDoors().empty());
+        std::vector<Point> usedDoors;
+        for(const auto& rider:multiDoor.riders) {
+            if(std::none_of(usedDoors.begin(),usedDoors.end(),[&](Point door){
+                return length(door-rider.door)<.25f;
+            }))usedDoors.push_back(rider.door);
+        }
+        assert(usedDoors.size()==3);
+        Trip crawling(map.routes.front(),buses[0]);
+        for(int i=0;i<200;++i){
+            crawling.speed=5.f;
+            crawling.update(.015f,{false,false,1.f,false,1.35f});
+        }
+        assert(std::abs(crawling.roll)<.01f);
+        std::cout<<"Multiple doors and level body in slow turns passed\n";
     }
 
     std::size_t served=0,stops=0;

@@ -126,7 +126,10 @@ struct TopMap {
     Point dragPoint{},dragMap{};
     bool dragging=false,dirty=true;
     int selected=-1;
-    TopMap(const Map& content):map(content) {texture=LoadRenderTexture(int(mapRect.width),int(mapRect.height));SetTextureFilter(texture.texture,TEXTURE_FILTER_BILINEAR);}
+    TopMap(const Map& content):map(content) {
+        texture=LoadRenderTexture(int(mapRect.width*1.2f),int(mapRect.height*1.2f));
+        SetTextureFilter(texture.texture,TEXTURE_FILTER_BILINEAR);
+    }
     ~TopMap(){UnloadRenderTexture(texture);}
     void fit(int route) {
         selected=route;
@@ -229,6 +232,21 @@ struct TopMap {
                 ui.center(label.name,p.x,p.y-4,12,{156,176,185,255},true);
             }
         }
+        if(scale>.037f) {
+            std::vector<Vector2> named;
+            for(const auto& stop:map.cityStops) {
+                if(!view.contains(stop.point))continue;
+                const auto p=drawPoint(stop.point);
+                if(p.x<field.x+7||p.x>field.x+field.width-7||p.y<field.y+7||p.y>field.y+field.height-7)continue;
+                DrawCircleV(p,scale>.13f?2.45f:1.55f,{118,196,233,238});
+                if(labels&&scale>.36f&&std::none_of(named.begin(),named.end(),[&](Vector2 at){
+                    return std::abs(at.x-p.x)<135.f&&std::abs(at.y-p.y)<18.f;
+                })) {
+                    ui.text(stop.name,p.x+5,p.y-12,11,{161,212,236,255});
+                    named.push_back(p);
+                }
+            }
+        }
         for(float weight:{7.f,3.8f}) {
             for(std::size_t i=1;i<route.shape.size();i++){
                 auto a=drawPoint(route.shape[i-1]),b=drawPoint(route.shape[i]);
@@ -259,7 +277,9 @@ struct TopMap {
         if(!dirty||selected<0)return;
         BeginTextureMode(texture);
         ClearBackground(back);
+        BeginMode2D({{},{},0.f,1.2f});
         drawLayer(ui,{0,0,mapRect.width,mapRect.height},target,zoom,map.routes[selected],true);
+        EndMode2D();
         EndTextureMode();
         dirty=false;
     }
@@ -312,6 +332,7 @@ public:
             if(pictures[i].id)SetTextureFilter(pictures[i],TEXTURE_FILTER_BILINEAR);
         }
         cabTexture=assets.texture("cab.png");
+        if(cabTexture.id)SetTextureFilter(cabTexture,TEXTURE_FILTER_BILINEAR);
         GenTextureMipmaps(&cabTexture);
         SetTextureFilter(cabTexture,TEXTURE_FILTER_TRILINEAR);
         const char* skyFiles[]={"sky-panorama.jpg","sky-sunset.jpg","sky-night.jpg"};
@@ -660,10 +681,26 @@ public:
             const float width=photo.width*magnification,height=photo.height*magnification;
             DrawTexturePro(photo,{0,0,float(photo.width),float(photo.height)},{411-width,603+(128-height)*.5f,width,height},{0,0},0,WHITE);
         }
+        else {
+            const bool van=b.body==BusBody::Minibus;
+            const float length=van?162.f:b.articulated()?236.f:194.f;
+            const float x=397.f-length,y=van?619.f:610.f,h=van?66.f:77.f;
+            roundBox({x,y,length,h},b.paint,van?13:7);
+            roundBox({x+8,y+7,length-17,h*.42f},{48,68,85,255},van?7:4);
+            for(float position=.22f;position<.9f;position+=.18f)
+                DrawRectangleRec({x+length*position,y+7,2,h*.46f},b.paint);
+            DrawRectangleRec({x+2,y+h*.63f,length-3,h*.10f},b.accent);
+            for(float position:{.21f,.78f}){
+                const Vector2 wheel{x+length*position,y+h-4.f};
+                DrawCircleV(wheel,12,{27,31,35,255});
+                DrawCircleV(wheel,5,{118,128,136,255});
+            }
+            if(b.articulated())DrawRectangleRec({x+length*.43f,y+2,9,h-7},{43,47,51,255});
+        }
         DrawRectangleGradientH(44,600,183,148,{24,30,28,255},{24,30,28,0});
         DrawRectangleGradientV(44,683,371,64,{20,25,24,0},{20,25,24,249});
         for(int i=0;i<int(buses.size());i++) {
-            const Vector2 dot{393.f-(buses.size()-1-i)*15.f,732};
+            const Vector2 dot{393.f-((int(buses.size())-1-i)%12)*13.f,732.f-((int(buses.size())-1-i)/12)*13.f};
             const bool hover=ui.over({dot.x-8,dot.y-9,16,18});
             DrawCircleV(dot,hover?5.f:4.f,i==model?lime:hover?white:quiet);
             if(hover&&ui.hit&&screen==Screen::Dispatch)model=i;
@@ -941,15 +978,23 @@ int main(int argc,char** argv) {
     installStartupDiagnostics();
 #endif
     unsigned int flags=FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT;
+    if(!software&&!compatibility)flags|=FLAG_MSAA_4X_HINT;
 #ifndef _WIN32
-    flags|=FLAG_WINDOW_HIGHDPI|FLAG_MSAA_4X_HINT;
+    flags|=FLAG_WINDOW_HIGHDPI;
 #endif
     SetConfigFlags(flags);
     const char* stage="OpenGL 3.3";
     try {
-        InitWindow(1360,765,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
+        InitWindow(1920,1080,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
         if(!IsWindowReady())throw std::runtime_error("Could not initialize the graphics device.");
         SetWindowMinSize(960,540);
+        const int monitor=GetCurrentMonitor();
+        const int width=std::min(1920,GetMonitorWidth(monitor));
+        const int height=std::min(1080,GetMonitorHeight(monitor));
+        if(width>=960&&height>=540&&(width<1920||height<1080)){
+            const int fit=std::min(width,height*16/9);
+            SetWindowSize(fit,fit*9/16);
+        }
         SetExitKey(KEY_NULL);
         SetTargetFPS(60);
         stage="Game assets";

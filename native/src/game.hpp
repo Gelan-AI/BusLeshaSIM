@@ -70,14 +70,14 @@ struct Map {
     Terrain terrain;
     std::vector<Feature> land, water, roads, localLand, localWater, localRoads, buildings, props;
     std::vector<Feature> walkways, grounds, extraRoads;
-    std::vector<Label> labels;
+    std::vector<Label> labels,cityStops;
     std::vector<StreetSign> signs;
     std::vector<Route> routes;
     explicit Map(std::span<const unsigned char> bytes);
 };
 enum class DayPhase { Day, Evening, Night };
 
-enum class BusBody { Standard, LiazClassic, PazClassic };
+enum class BusBody { Standard, LiazClassic, PazClassic, Minibus };
 struct Bus {
     const char* name;
     const char* type;
@@ -90,8 +90,10 @@ struct Bus {
     float cabLength() const { return articulated()?frontSection:length; }
     float trailerLength() const { return length-cabLength(); }
 };
-extern const std::array<Bus,11> buses;
-float frontDoorCenter(float cabLength);
+extern const std::array<Bus,23> buses;
+int doorBayCount(float length);
+float doorBayCenter(float length,int bay);
+bool doorBay(float length,bool cab,bool tail,int bay);
 float frontDoorWidth(float cabLength);
 struct Inputs { bool gas{}, brake{}; float steer{}; bool reverseRequest{}; float wet{}; };
 
@@ -133,7 +135,6 @@ public:
     int queued() const;
     int alightCount() const;
     std::string toggleDoors(std::span<const Point> waiting={},std::span<const Point> exits={});
-    Point frontDoor() const;
     Point waitingRider(int i) const;
     float approachRemaining(int i) const;
     bool recover();
