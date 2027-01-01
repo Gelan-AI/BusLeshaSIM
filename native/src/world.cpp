@@ -1189,7 +1189,7 @@ struct World::Data {
             if(!textures[i].id)continue;
             GenTextureMipmaps(&textures[i]);
             SetTextureFilter(textures[i],TEXTURE_FILTER_TRILINEAR);
-            SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_16X);
+            if(!basicGraphics)SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_16X);
             SetTextureWrap(textures[i],TEXTURE_WRAP_REPEAT);
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
         }
@@ -1407,7 +1407,7 @@ struct World::Data {
             Image image{colors.data(),size,size,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
             auto texture=LoadTextureFromImage(image);
             GenTextureMipmaps(&texture);
-            SetTextureFilter(texture,TEXTURE_FILTER_ANISOTROPIC_4X);
+            SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
             SetTextureWrap(texture,TEXTURE_WRAP_CLAMP);
             return texture;
         }
