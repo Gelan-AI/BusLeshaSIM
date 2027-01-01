@@ -1,0 +1,36 @@
+name: Publish v1.7.2
+on:
+  push:
+    branches: [publish/v1.7.2]
+    paths: [.github/workflows/publish-v1.7.2.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: d5c7d5c3ddff43853ef74d2b4ad5c534cb7acf5a
+      BUILD_RUN: '53165956676'
+      ARTIFACT: '18411673295'
+      DIGEST: a6a6fcb1f23efe317efc71eb531a2b14bad3cd9f552eef1a30552e6cc585438f
+    steps:
+      - name: Verify and publish the Windows x64 build
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - Сугроб при наезде разваливается с разлётом снега. Автобус слегка замедляется один раз и проезжает дальше.
+          - Усилен отклик руля при скорости ниже 50 км/ч.
+          - Сверху экрана появляется надпись о красном или зелёном сигнале при подъезде к светофору по ходу движения.
+          - 21 861 адресная табличка на зданиях с адресами из OpenStreetMap. Точка крепления подбирается по фасаду и улице.
+          - Добавлены фрагменты реальных фасадов кинотеатра «Октябрь», дома на проспекте Металлургов, 44, и Краеведческого музея.
+          NOTES
+          gh release create v1.7.2 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "НКЗ.ТРАНЗИТ v1.7.2" --notes-file notes.md NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
