@@ -1,0 +1,60 @@
+name: Publish v1.5.0
+
+on:
+  push:
+    branches:
+      - publish/v1.5.0
+    paths:
+      - .github/workflows/publish-v1.5.0.yml
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: publish-v1.5.0
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: v1.5.0
+      SOURCE_COMMIT: 929c7de51407f73dedda46dd6aefc628468e70f1
+      WINDOWS_RUN: '53096546710'
+      WINDOWS_ARTIFACT: '18384741491'
+      WINDOWS_DIGEST: b4653360cede35ba0d832f3163853689bbc4727bd84e0fad2c5e3c1df33e38c4
+    steps:
+      - name: Fetch and verify the completed Windows build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          read -r status conclusion head_sha < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WINDOWS_RUN" \
+            --jq '[.status,.conclusion,.head_sha] | join(" ")')
+          test "$status" = completed
+          test "$conclusion" = success
+          test "$head_sha" = "$SOURCE_COMMIT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WINDOWS_ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$WINDOWS_DIGEST" | sha256sum --check
+          mkdir windows-release
+          unzip -q windows-artifact.zip -d windows-release
+          cd windows-release
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Publish the verified build
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/windows-release"
+          cat > notes.md <<'NOTES'
+          - В диспетчерской 39 рейсов по расписанию Новокузнецка, включая сезонные варианты, с поиском по номеру. На маршруте № 59 представлены две подтверждённые остановки.
+          - Транспорт заранее тормозит перед автобусом. На четырёхполосных дорогах поток и разметка используют по две полосы в каждую сторону.
+          - Удары по уже разбитым машинам не увеличивают счётчик нарушений. Патрули держат дистанцию, а офицер может дойти пешком до автобуса, остановившегося на обочине.
+          - Фонарные столбы вынесены с проезжей части, ночью освещённые участки видны издалека.
+          - Дождь влияет на сцепление. При сильном заносе слышно трение шин, автобус наклоняется и может опрокинуться. Вернуть его на колёса можно клавишей R или кнопкой в игре.
+          - Звуки движения и сигнала стали громче.
+
+          Поддерживаются Windows 10 и 11 x64. Можно запустить EXE или распаковать ZIP с инструкцией.
+          NOTES
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_COMMIT" --title "НКЗ.ТРАНЗИТ $VERSION" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
