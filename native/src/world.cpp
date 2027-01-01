@@ -1043,7 +1043,7 @@ struct World::Data {
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
     int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{};
     DayPhase phase=DayPhase::Day;
-    bool winter=false;
+    bool winter=false,basicGraphics=false;
     int winterUniform{},snowSurfaceUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
@@ -1068,49 +1068,58 @@ struct World::Data {
     float cachedTire{}; // wheel roll angle in radians
     bool entryWarmup=true;
 
-    explicit Data(const Map& data,const Assets& root,bool compatibility):map(data),passengers(root) {
-        if(!compatibility)shader=LoadShaderFromMemory(vertexShader,fragmentShader);
-        if(!customShaderValid(shader)) {
+    explicit Data(const Map& data,const Assets& root,bool compatibility,bool basic):map(data),passengers(root) {
+        if(!basic&&!compatibility)shader=LoadShaderFromMemory(vertexShader,fragmentShader);
+        if(!basic&&!customShaderValid(shader)) {
             compatibility=true;
             TraceLog(LOG_WARNING,"Using the compatible city renderer");
             shader=LoadShaderFromMemory(vertexShader,compatibleFragment);
         }
-        if(!customShaderValid(shader))
-            throw std::runtime_error("Видеодрайвер не смог загрузить основной и резервный шейдеры города.");
-        cameraUniform=GetShaderLocation(shader,"cameraPos");
-        headLampUniform=GetShaderLocation(shader,"headLamp");
-        lampDirectionUniform=GetShaderLocation(shader,"lampDirection");
-        rainUniform=GetShaderLocation(shader,"rainfall");
-        daylightUniform=GetShaderLocation(shader,"daylight");
-        lightsUniform=GetShaderLocation(shader,"streetLights[0]");
-        lampCountUniform=GetShaderLocation(shader,"lampCount");
-        luminousUniform=GetShaderLocation(shader,"luminous");
-        windowsUniform=GetShaderLocation(shader,"litWindows");
-        gaitUniform=GetShaderLocation(shader,"gait");
-        poseUniform=GetShaderLocation(shader,"busPose[0]");
-        busSizeUniform=GetShaderLocation(shader,"busSize");
-        foliageUniform=GetShaderLocation(shader,"foliage");
-        waterUniform=GetShaderLocation(shader,"water");
-        timeUniform=GetShaderLocation(shader,"tick");
-        shadowsUniform=GetShaderLocation(shader,"shadows");
-        dentUniform=GetShaderLocation(shader,"crush");
-        extentUniform=GetShaderLocation(shader,"carExtents");
-        lightUniform=GetShaderLocation(shader,"sunViewProjection");
-        finishUniform=GetShaderLocation(shader,"finish");
-        shader.locs[SHADER_LOC_MATRIX_MODEL]=GetShaderLocation(shader,"matModel");
-        shader.locs[SHADER_LOC_MATRIX_NORMAL]=GetShaderLocation(shader,"matNormal");
-        shader.locs[SHADER_LOC_MAP_EMISSION]=GetShaderLocation(shader,"shadowMap");
-        groundUniform=GetShaderLocation(shader,"groundTile");
-        roadPaintUniform=GetShaderLocation(shader,"roadPaint");
-        winterUniform=GetShaderLocation(shader,"winter");
-        snowSurfaceUniform=GetShaderLocation(shader,"snowSurface");
-        shader.locs[SHADER_LOC_MAP_METALNESS]=GetShaderLocation(shader,"grassMaterial");
-        shader.locs[SHADER_LOC_MAP_NORMAL]=GetShaderLocation(shader,"asphaltMaterial");
-        shader.locs[SHADER_LOC_MAP_ROUGHNESS]=GetShaderLocation(shader,"sidewalkMaterial");
-        shader.locs[SHADER_LOC_MAP_OCCLUSION]=GetShaderLocation(shader,"gravelMaterial");
-        shader.locs[SHADER_LOC_MAP_HEIGHT]=GetShaderLocation(shader,"waterMaterial");
-        shader.locs[SHADER_LOC_MAP_BRDF]=GetShaderLocation(shader,"rubberMaterial");
-        if(!compatibility) {
+        basicGraphics=!customShaderValid(shader);
+        if(basicGraphics) {
+            TraceLog(LOG_WARNING,"Using raylib's built-in renderer for the city");
+            // Keep the library's shared shader locations immutable.
+            shader={rlGetShaderIdDefault(),rlGetShaderLocsDefault()};
+            if(!IsShaderValid(shader))
+                throw std::runtime_error("Не удалось запустить базовую отрисовку OpenGL.");
+        }
+        const auto location=[&](const char* name){return basicGraphics?-1:GetShaderLocation(shader,name);};
+        cameraUniform=location("cameraPos");
+        headLampUniform=location("headLamp");
+        lampDirectionUniform=location("lampDirection");
+        rainUniform=location("rainfall");
+        daylightUniform=location("daylight");
+        lightsUniform=location("streetLights[0]");
+        lampCountUniform=location("lampCount");
+        luminousUniform=location("luminous");
+        windowsUniform=location("litWindows");
+        gaitUniform=location("gait");
+        poseUniform=location("busPose[0]");
+        busSizeUniform=location("busSize");
+        foliageUniform=location("foliage");
+        waterUniform=location("water");
+        timeUniform=location("tick");
+        shadowsUniform=location("shadows");
+        dentUniform=location("crush");
+        extentUniform=location("carExtents");
+        lightUniform=location("sunViewProjection");
+        finishUniform=location("finish");
+        groundUniform=location("groundTile");
+        roadPaintUniform=location("roadPaint");
+        winterUniform=location("winter");
+        snowSurfaceUniform=location("snowSurface");
+        if(!basicGraphics) {
+            shader.locs[SHADER_LOC_MATRIX_MODEL]=location("matModel");
+            shader.locs[SHADER_LOC_MATRIX_NORMAL]=location("matNormal");
+            shader.locs[SHADER_LOC_MAP_EMISSION]=location("shadowMap");
+            shader.locs[SHADER_LOC_MAP_METALNESS]=location("grassMaterial");
+            shader.locs[SHADER_LOC_MAP_NORMAL]=location("asphaltMaterial");
+            shader.locs[SHADER_LOC_MAP_ROUGHNESS]=location("sidewalkMaterial");
+            shader.locs[SHADER_LOC_MAP_OCCLUSION]=location("gravelMaterial");
+            shader.locs[SHADER_LOC_MAP_HEIGHT]=location("waterMaterial");
+            shader.locs[SHADER_LOC_MAP_BRDF]=location("rubberMaterial");
+        }
+        if(!compatibility&&!basicGraphics) {
             depth=LoadShaderFromMemory(depthVertex,depthFragment);
             if(customShaderValid(depth)) {
                 caster=LoadMaterialDefault();caster.shader=depth;
@@ -1136,13 +1145,15 @@ struct World::Data {
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
         }
         ground=LoadMaterialDefault();ground.shader=shader;
-        SetMaterialTexture(&ground,MATERIAL_MAP_METALNESS,textures[Grass]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_NORMAL,textures[Asphalt]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_ROUGHNESS,textures[Concrete]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_OCCLUSION,textures[Gravel]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_HEIGHT,textures[Water]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_BRDF,textures[PhotoRubber]);
-        SetMaterialTexture(&ground,MATERIAL_MAP_EMISSION,shadow.texture);
+        if(!basicGraphics) {
+            SetMaterialTexture(&ground,MATERIAL_MAP_METALNESS,textures[Grass]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_NORMAL,textures[Asphalt]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_ROUGHNESS,textures[Concrete]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_OCCLUSION,textures[Gravel]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_HEIGHT,textures[Water]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_BRDF,textures[PhotoRubber]);
+            SetMaterialTexture(&ground,MATERIAL_MAP_EMISSION,shadow.texture);
+        }
         Geometry unitCube;box(unitCube,{0,0,0},{1,1,1},WHITE);cube=unitCube.upload();
         Geometry rounded;
         bodySweep(rounded,{{-.5f,.460f,-.46f,.46f,.033f},{-.46f,.5f,-.50f,.50f,.045f},{.46f,.5f,-.50f,.50f,.045f},{.5f,.46f,-.46f,.46f,.033f}},WHITE);
@@ -1215,7 +1226,7 @@ struct World::Data {
         if(shadow.id)UnloadRenderTexture(shadow);
         MemFree(caster.maps);MemFree(ground.maps);
         if(customShaderValid(depth))UnloadShader(depth);
-        UnloadShader(shader);
+        if(!basicGraphics)UnloadShader(shader);
     }
     float height(Point p)const{
         constexpr float cell=terrainStep;
@@ -1298,6 +1309,24 @@ struct World::Data {
                 if(kind>0&&kind<6)mask.road(a,b,roadW[kind]*.5f,Ground::Asphalt);
             });
         }
+        if(basicGraphics) {
+            constexpr std::array<Color,8> summer{{
+                {107,131,82,255},{90,122,75,255},{151,142,121,255},{94,98,105,255},
+                {165,163,151,255},{128,119,106,255},{66,112,137,255},{143,102,92,255}}};
+            constexpr std::array<Color,8> snow{{
+                {222,230,240,255},{215,225,235,255},{199,207,220,255},{127,135,148,255},
+                {204,213,225,255},{180,191,205,255},{167,196,219,255},{191,185,192,255}}};
+            const auto& palette=winter?snow:summer;
+            std::vector<Color> colors;
+            colors.reserve(mask.bytes().size());
+            for(auto pixel:mask.bytes())colors.push_back(palette[pixel]);
+            Image image{colors.data(),GroundMask::resolution,GroundMask::resolution,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            auto texture=LoadTextureFromImage(image);
+            GenTextureMipmaps(&texture);
+            SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
+            SetTextureWrap(texture,TEXTURE_WRAP_CLAMP);
+            return texture;
+        }
         Image image{const_cast<std::uint8_t*>(mask.bytes().data()),GroundMask::resolution,GroundMask::resolution,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
         Texture2D tex=LoadTextureFromImage(image);
         SetTextureFilter(tex,TEXTURE_FILTER_POINT);
@@ -1313,8 +1342,14 @@ struct World::Data {
             Point a{b.left+x*terrainStep,b.top+z*terrainStep};
             Point b0{a.x+terrainStep,a.z},c{a.x+terrainStep,a.z+terrainStep},d{a.x,a.z+terrainStep};
             auto p=[&](Point q){return v3(q,height(q));};
-            horizontal(batch[Grass],p(a),p(d),p(c),shade(a),4.4f);
-            horizontal(batch[Grass],p(a),p(c),p(b0),shade(a),4.4f);
+            if(basicGraphics) {
+                auto uv=[&](Point q){return Vector2{(q.x-b.left)/tileSize,(q.z-b.top)/tileSize};};
+                batch[Grass].tri(p(a),p(d),p(c),uv(a),uv(d),uv(c),WHITE,true);
+                batch[Grass].tri(p(a),p(c),p(b0),uv(a),uv(c),uv(b0),WHITE,true);
+            } else {
+                horizontal(batch[Grass],p(a),p(d),p(c),shade(a),4.4f);
+                horizontal(batch[Grass],p(a),p(c),p(b0),shade(a),4.4f);
+            }
         }
     }
     void terrainPaint(Geometry& out,Bounds tileBounds,Point a,Point b,Point sideA,Point sideB,Color tint) const {
@@ -2581,8 +2616,9 @@ struct World::Data {
 
 };
 
-World::World(const Map& map,const Assets& assets,bool compatibility):data(std::make_unique<Data>(map,assets,compatibility)) {}
+World::World(const Map& map,const Assets& assets,bool compatibility,bool basic):data(std::make_unique<Data>(map,assets,compatibility,basic)) {}
 World::~World()=default;
+bool World::basicGraphics()const{return data->basicGraphics;}
 bool World::cockpit()const{return data->cameraMode==1;}
 void World::changeCamera(){
     data->cameraMode=1-data->cameraMode;
@@ -2677,6 +2713,12 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     const Point forward{std::sin(trip.yaw),std::cos(trip.yaw)};
     const Point view=unit({d.camera.target.x-d.camera.position.x,d.camera.target.z-d.camera.position.z});
     const auto p=trip.position;
+    if(d.basicGraphics&&d.winter!=winter) {
+        for(auto& [key,chunk]:d.chunks)chunk.release();
+        d.chunks.clear();
+        d.entryWarmup=true;
+    }
+    d.winter=winter;
     d.stream(p,view,viewDistance);
     const auto shadowCenter=p+view*13;
     const Vector3 sun=phase==DayPhase::Evening?Vector3{-.972f,.218f,.086f}:phase==DayPhase::Night?Vector3{.31f,.68f,-.66f}:Sun;
@@ -2684,7 +2726,6 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     SetShaderValue(d.shader,d.daylightUniform,&daylight,SHADER_UNIFORM_VEC4);
     if(d.phase!=phase)d.previousShadow={1e6f,1e6f};
     d.phase=phase;
-    d.winter=winter;
     const int season=winter;
     SetShaderValue(d.shader,d.winterUniform,&season,SHADER_UNIFORM_INT);
     highQuality=highQuality&&d.shadow.id!=0&&phase!=DayPhase::Night;
@@ -2759,10 +2800,13 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     };
     const Vector3 solid{};
     const float still=0.f;
+    const Color basicTint=phase==DayPhase::Night?Color{134,145,176,255}:
+        phase==DayPhase::Evening?Color{230,203,177,255}:WHITE;
+    if(d.basicGraphics)d.ground.maps[MATERIAL_MAP_DIFFUSE].color=basicTint;
     for(auto& [key,chunk]:d.chunks) {
         if(!visible(chunk))continue;
         const Point center{(chunk.x+.5f)*tileSize,(chunk.z+.5f)*tileSize};
-        lightArea(center,tileSize*.5f);
+        if(!d.basicGraphics)lightArea(center,tileSize*.5f);
         const Vector3 groundInfo{chunk.x*tileSize,chunk.z*tileSize,1.f/tileSize};
         d.finish(Grass);
         SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
@@ -2779,10 +2823,13 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
             d.finish(static_cast<Surface>(i));
             const float water=i==Water?1.f:0.f;
             SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
-            DrawMesh(chunk.meshes[i],d.surface[i],MatrixIdentity());
+            auto& material=d.surface[i];
+            if(d.basicGraphics&&i!=Luminous)material.maps[MATERIAL_MAP_DIFFUSE].color=basicTint;
+            DrawMesh(chunk.meshes[i],material,MatrixIdentity());
+            if(d.basicGraphics)material.maps[MATERIAL_MAP_DIFFUSE].color=WHITE;
         }
     }
-    lightArea(p,67.f);
+    if(!d.basicGraphics)lightArea(p,67.f);
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     const auto* officer=traffic.officer();
     for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))

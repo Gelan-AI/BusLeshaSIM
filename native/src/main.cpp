@@ -321,9 +321,9 @@ class Game {
     float toastTime=0;
     std::string toast;
 public:
-    Game(const Map& m,const Assets& assets,bool software,bool noAudio,bool compatibility):
-        map(m),ui(assets),mapView(m),world(m,assets,compatibility),audio(assets,noAudio) {
-        if(software) {
+    Game(const Map& m,const Assets& assets,bool software,bool noAudio,bool compatibility,bool basic):
+        map(m),ui(assets),mapView(m),world(m,assets,compatibility,basic),audio(assets,noAudio) {
+        if(software||world.basicGraphics()) {
             highGraphics=false;
             viewDistance=650;
         }
@@ -341,7 +341,7 @@ public:
             SetTextureFilter(skies[i],TEXTURE_FILTER_BILINEAR);
             SetTextureWrap(skies[i],TEXTURE_WRAP_REPEAT);
         }
-        if(skies[0].id) {
+        if(skies[0].id&&!world.basicGraphics()) {
             skyShader=LoadShaderFromMemory(nullptr,skyFragment);
             skyView=GetShaderLocation(skyShader,"skyView");
             skyRain=GetShaderLocation(skyShader,"skyRain");
@@ -966,22 +966,23 @@ void showStartupError(const char* message);
 #endif
 
 int main(int argc,char** argv) {
-    bool software=false,noAudio=false,compatibility=false;
+    bool software=false,noAudio=false,compatibility=false,basic=false;
     for(int i=1;i<argc;++i) {
         const std::string_view option=argv[i];
         if(option=="--software")software=true;
         if(option=="--no-audio")noAudio=true;
         if(option=="--compatible-graphics")compatibility=true;
+        if(option=="--safe-graphics")basic=true;
     }
     SetTraceLogLevel(LOG_WARNING);
 #ifdef _WIN32
     installStartupDiagnostics();
 #endif
     unsigned int flags=FLAG_WINDOW_RESIZABLE|FLAG_VSYNC_HINT;
-    if(!software&&!compatibility)flags|=FLAG_MSAA_4X_HINT;
 #ifndef _WIN32
     flags|=FLAG_WINDOW_HIGHDPI;
 #endif
+    if(!software&&!compatibility&&!basic)flags|=FLAG_MSAA_4X_HINT;
     SetConfigFlags(flags);
     const char* stage="OpenGL 3.3";
     try {
@@ -1004,7 +1005,7 @@ int main(int argc,char** argv) {
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
         const Map map(resources.read("novokuznetsk.nkz"));
         stage="Графика и звук";
-        Game game(map,resources,software,noAudio,compatibility);
+        Game game(map,resources,software,noAudio,compatibility,basic);
         stage="Game loop";
         while(!WindowShouldClose()){
             float dt=std::min(.25f,GetFrameTime());
