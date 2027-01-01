@@ -2814,8 +2814,8 @@ void World::drawBusPreview(RenderTexture2D target,const Route& route,std::size_t
     trip.yaw=trip.trailerYaw=0.f;
     trip.heightKnown=true;
     const float center=bus.articulated()?-(bus.trailerLength()+.77f)*.5f:0.f;
-    const Camera3D preview{{17.f,8.f,center+10.f},{0.f,bus.height*.48f,center},
-                           {0.f,1.f,0.f},std::max(4.65f,bus.length*.43f),CAMERA_ORTHOGRAPHIC};
+    const Camera3D preview{{17.f,6.4f,center+10.f},{0.f,bus.height*.50f,center},
+                           {0.f,1.f,0.f},std::max(5.8f,bus.length*.47f),CAMERA_ORTHOGRAPHIC};
     const Vector4 daylight{Sun.x,Sun.y,Sun.z,float(DayPhase::Day)}, lightsOff{};
     const Vector3 noGround{};
     const float off=0.f;
