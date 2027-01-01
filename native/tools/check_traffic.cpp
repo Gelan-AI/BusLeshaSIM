@@ -185,6 +185,7 @@ int main(int argc,char** argv) {
     Trip impact(straight,buses[0]);
     impact.position={0,65.f};impact.yaw=0.f;impact.speed=7.f;impact.progress=405.f;
     street.update(impact,.018f);
+    street.update(impact,.018f);
     const auto* displaced=street.propMotion(&checkpoint.props.front());
     assert(displaced&&displaced->tilt>0.f&&length(displaced->displacement)>0.f);
     assert(street.violations()==0);
