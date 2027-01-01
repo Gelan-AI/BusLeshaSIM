@@ -135,3 +135,6 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Tree cutouts are generated game assets.
 The cockpit foreground is a generated illustration with instruments drawn by the game.
 The theatre fountain follows the basin at https://www.openstreetmap.org/way/34329986
+
+Parking rows (parking-osm.txt): derived from amenity=parking surface polygons
+in the OpenStreetMap survey, ODbL. Processing: native/tools/extract_parking.py.

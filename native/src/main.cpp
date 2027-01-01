@@ -456,7 +456,7 @@ public:
         if(pressed(KEY_ESCAPE)){screen=Screen::Pause;return;}
         if(pressed(KEY_TAB))mouseLook=!mouseLook;
         if(pressed(KEY_E))operateDoors();
-        if(pressed(KEY_R)&&trip->rightBus())say("Автобус поставлен на колёса");
+        if(pressed(KEY_R)&&trip->rightBus())say("Возвращаем автобус на колёса");
         if(pressed(KEY_C))world.changeCamera();
         if(pressed(KEY_F)) {
             trip->headlights=!trip->headlights;
@@ -513,12 +513,11 @@ public:
             for(int i=0;i<count;i++){
                 trip->update(dt/count,input);
                 world.followRoadHeight(*trip,dt/count);
+                if(winter)world.applySnowResistance(*trip,dt/count);
                 traffic->update(*trip,dt/count,&world);
             }
             if(trip->tipped&&!wasTipped) {
                 if(world.cockpit())world.changeCamera();
-                mouseLook=false;
-                syncCursor();
             }
             wasTipped=trip->tipped;
             if(trip->finished)screen=Screen::Finish;
@@ -538,7 +537,7 @@ public:
                 say("Выписан штраф  "+std::to_string(traffic->lastFine())+" ₽");
             }
             patrolCall=std::max(0.f,patrolCall-dt);
-            if(notedViolations>=3&&traffic->police()==Traffic::Police::Following&&patrolCall<=0) {
+            if(notedViolations>=4&&traffic->police()==Traffic::Police::Following&&patrolCall<=0) {
                 std::array<TrafficNoise,32> sources{};
                 const auto count=traffic->audible(trip->position,sources);
                 if(std::any_of(sources.begin(),sources.begin()+count,[](const TrafficNoise& source){return source.siren>.30f;})) {
@@ -728,7 +727,7 @@ public:
         DrawRectangleGradientH(44,600,183,148,{24,30,28,255},{24,30,28,0});
         DrawRectangleGradientV(44,683,371,64,{20,25,24,0},{20,25,24,249});
         for(int i=0;i<int(buses.size());i++) {
-            const Vector2 dot{393.f-((int(buses.size())-1-i)%12)*13.f,732.f-((int(buses.size())-1-i)/12)*13.f};
+            const Vector2 dot{393.f-((int(buses.size())-1-i)%13)*13.f,732.f-((int(buses.size())-1-i)/13)*13.f};
             const bool hover=ui.over({dot.x-8,dot.y-9,16,18});
             DrawCircleV(dot,hover?5.f:4.f,i==model?lime:hover?white:quiet);
             if(hover&&ui.hit&&screen==Screen::Dispatch)model=i;
@@ -921,7 +920,7 @@ public:
         else if(trip->ready)message="Посадка и высадка завершены";
         else if(trip->parked)message="Откройте двери для посадки на конечной";
         else if(trip->missed)message="Остановка позади. T — вернуться к остановке";
-        if(trip->tipped)message="Автобус перевернулся";
+        if(trip->tipped)message=trip->righting()?"Автобус поднимается":"Автобус перевернулся";
         if(!message.empty()) {
             float width=ui.width(message,17,true)+34;
             const float messageY=world.cockpit()?483.f:730.f;
@@ -930,8 +929,8 @@ public:
         }
         const Rectangle doors{world.cockpit()?936.f:655.f,788,290,54};
         if(trip->tipped) {
-            if(ui.button(doors,"Поставить на колёса   R",true,!trip->falling)&&screen==Screen::Trip&&trip->rightBus())
-                say("Автобус поставлен на колёса");
+            if(ui.button(doors,"Поставить на колёса   R",true,!trip->falling&&!trip->righting())&&screen==Screen::Trip&&trip->rightBus())
+                say("Возвращаем автобус на колёса");
         } else if(ui.button(doors,trip->doors?"Закрыть двери   E":"Открыть двери   E",trip->atStop()||trip->doors)&&screen==Screen::Trip){
             operateDoors();
         }

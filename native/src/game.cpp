@@ -153,7 +153,7 @@ std::string Route::street(float at) const {
     return p==streets.begin()?"Новокузнецк":std::prev(p)->name;
 }
 
-const std::array<Bus,23> buses{{
+const std::array<Bus,26> buses{{
     {"ЛиАЗ-5292","Большой низкопольный","liaz.jpg",11.99f,2.50f,2.88f,5.96f,-2.36f,0,94,1.75f,12800,108,{35,104,181,255},{132,162,183,255},{34,111,190,255}},
     {"Volgabus 5270","Большой низкопольный","volga.jpg",11.96f,2.50f,3.05f,5.82f,-2.35f,0,101,1.85f,12450,102,{220,224,220,255},{224,228,228,255},{49,103,159,255}},
     {"ПАЗ «Вектор NEXT»","Средний","paz.jpg",8.8f,2.41f,2.91f,4.76f,-2.36f,0,112,2.1f,7450,53,{199,213,218,255},{221,226,228,255},{31,103,174,255}},
@@ -176,7 +176,10 @@ const std::array<Bus,23> buses{{
     {"ГАЗель NEXT A65R35","Маршрутка · 16 мест","",6.42f,2.07f,2.74f,3.75f,-1.92f,0,117,2.24f,2920,16,{228,225,205,255},{231,229,215,255},{213,162,63,255},BusBody::Minibus},
     {"Ford Transit 136T460","Микроавтобус","",6.39f,2.06f,2.71f,3.75f,-1.90f,0,122,2.31f,3040,18,{218,224,230,255},{226,230,233,255},{60,111,152,255},BusBody::Minibus},
     {"Луидор-223685 Sprinter","Микроавтобус","",6.97f,2.02f,2.76f,4.32f,-2.14f,0,125,2.36f,3210,19,{213,218,225,255},{224,230,233,255},{78,87,104,255},BusBody::Minibus},
-    {"Неман-420224-511","Малый · IVECO Daily","",7.80f,2.30f,2.93f,4.24f,-2.11f,0,106,2.09f,5350,32,{224,224,214,255},{229,228,220,255},{61,111,168,255}}
+    {"Неман-420224-511","Малый · IVECO Daily","",7.80f,2.30f,2.93f,4.24f,-2.11f,0,106,2.09f,5350,32,{224,224,214,255},{229,228,220,255},{61,111,168,255}},
+    {"МАЗ-215.069","Низкопольный · сочленённый","",18.75f,2.55f,3.10f,6.53f,-3.04f,11.38f,85,1.51f,17200,170,{204,215,221,255},{221,226,228,255},{37,103,158,255}},
+    {"Икарус-435.17","Исторический · сочленённый","",17.94f,2.50f,3.08f,5.63f,-2.62f,10.48f,83,1.47f,15000,170,{185,65,56,255},{227,221,196,255},{233,222,193,255},BusBody::LiazClassic},
+    {"Mercedes-Benz O 405 G","Высокопольный · сочленённый","",17.48f,2.50f,3.06f,5.63f,-2.74f,10.12f,85,1.53f,15900,160,{218,223,205,255},{230,229,220,255},{70,126,104,255},BusBody::LiazClassic}
 }};
 
 namespace {
@@ -277,6 +280,7 @@ bool Trip::recover() {
     speed=steering=collisionYaw=shake=routeOffset=0;
     slideVelocity={};lateralSpeed=directionHold=verticalSpeed=0;
     roll=rollSpeed=tireSlip=0.f;
+    recoveryTime=0.f;
     tipped=false;
     missed=reverse=heightKnown=elevated=falling=false;
     return true;
@@ -296,13 +300,16 @@ float Trip::ice() const {
     return std::clamp((patches-.23f)*2.1f,0.f,1.f);
 }
 bool Trip::rightBus() {
-    if(!tipped||falling)return false;
-    roll=rollSpeed=tireSlip=speed=lateralSpeed=collisionYaw=steering=directionHold=0.f;
+    if(!tipped||falling||righting())return false;
+    recoveryRoll=std::remainder(roll,6.28318530718f);
+    recoveryTrailerAngle=angleDiff(yaw,trailerYaw);
+    recoveryTime=1.45f;
+    rollSpeed=tireSlip=speed=lateralSpeed=collisionYaw=steering=directionHold=0.f;
     slideVelocity={};
-    trailerYaw=yaw;
-    tipped=reverse=false;
+    reverse=false;
     return true;
 }
+
 void Trip::applyContact(Point correction,Point deltaV,float spin) {
     const Point forward=headingVector(yaw);
     const auto along=dot(forward,deltaV);
@@ -352,6 +359,16 @@ void Trip::update(float dt,Inputs input) {
     std::erase_if(riders,[&](const RiderWalk& rider) {
         return elapsed-rider.start>(rider.leaving?15.f:rider.duration);
     });
+    if(righting()) {
+        recoveryTime=std::max(0.f,recoveryTime-dt);
+        const float fraction=1.f-recoveryTime/1.45f;
+        const float eased=fraction*fraction*(3.f-2.f*fraction);
+        roll=recoveryRoll*(1.f-eased);
+        trailerYaw=yaw+recoveryTrailerAngle*(1.f-eased);
+        tipped=righting();
+        updateNavigation();
+        return;
+    }
     if(tipped) {
         constexpr float quarterTurn=1.570796327f;
         slideVelocity=slideVelocity*std::exp(-dt*1.25f);

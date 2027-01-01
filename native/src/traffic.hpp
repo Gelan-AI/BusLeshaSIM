@@ -1,17 +1,21 @@
 #pragma once
 #include "game.hpp"
 #include <cstdint>
+#include <algorithm>
 #include <deque>
 #include <span>
 #include <optional>
 #include <unordered_map>
 
 enum class VehicleKind { Hatchback, Sedan, Crossover, Van, Truck, CityBus, Motorcycle, Patrol,
-                         Wagon, Coupe, Pickup, Minibus, Taxi, Ambulance, Flatbed, Count };
+                         Wagon, Coupe, Pickup, Minibus, Taxi, Ambulance, Flatbed, FireEngine, Count };
 struct VehicleSpec { float length, width, height, mass, speed; };
 const VehicleSpec& vehicleSpec(VehicleKind kind);
+struct TrafficModel { const char* name; VehicleKind kind; VehicleSpec sizes; };
+std::span<const TrafficModel> trafficModels();
 struct Vehicle {
     VehicleKind kind{};
+    int model=-1;
     Color paint{};
     Point position{}, slide{}, momentum{};
     float yaw{}, speed{}, progress{}, wanted{}, spin{}, damage{}, spinVelocity{};
@@ -27,10 +31,13 @@ struct Vehicle {
     float roadStart{}, roadLength{};
     float departure{};
     Point departureTarget{};
-    bool braking{};
+    bool braking{},passing{};
     float sinceBusContact=2.f;
+    float chaseFlash{},chaseEventDelay{};
     bool patrol() const { return kind==VehicleKind::Patrol; }
+    bool emergency() const { return kind==VehicleKind::Ambulance||kind==VehicleKind::FireEngine; }
 };
+const VehicleSpec& vehicleSpec(const Vehicle& car);
 struct Body { Point position; float yaw, halfWidth, halfLength; };
 struct Contact { Point normal; float overlap{}; Point point{}; };
 Contact overlap(Body a,Body b);
@@ -51,6 +58,9 @@ struct Crossing {
     bool red(float time) const;
     bool walk(float time) const;
 };
+struct PropMotion { Point displacement{},velocity{}; float yaw{}, tilt{}, angularSpeed{}; };
+bool movableProp(const Feature& feature);
+enum class StreetActivity { Walk, Talk, Phone, Carry, Smoke, Dance, Sit, Lean };
 enum class WalkPhase { AlongPath, Approach, Cross, Leave };
 struct StreetPerson {
     Point position{},curb{},finish{},exit{},velocity{};
@@ -58,6 +68,8 @@ struct StreetPerson {
     unsigned style{};
     std::size_t crossing{};
     WalkPhase phase{};
+    StreetActivity activity{};
+    bool dog{};
 };
 enum class Violation { None, Collision, Pedestrian, RedLight };
 struct TrafficNoise {
@@ -84,10 +96,15 @@ public:
     std::span<const Vehicle> all() const { return vehicles; }
     Police police() const {return policeState;}
     unsigned activePatrols() const;
+    static constexpr unsigned patrolsFor(unsigned violations) {
+        return violations<2?0:std::min(patrolLimit,violations-1);
+    }
+    const std::optional<Point>& helicopter() const { return airSupport; }
     float eta() const {return responseTime;}
     std::span<const Crossing> crossings() const { return crosswalks; }
     std::span<const StreetPerson> people() const { return pedestrians; }
     bool onCarriageway(Point point) const;
+    const PropMotion* propMotion(const Feature* feature) const;
     Point stopFootway(const Trip& trip,Point desired) const;
     std::size_t audible(Point ear,std::span<TrafficNoise> output,float listenerHeading=0.f) const;
     unsigned violations() const { return citationCount; }
@@ -107,6 +124,7 @@ private:
     std::unordered_map<std::uint64_t,StreetCell> pedestrianCells;
     std::vector<const Feature*> crossingRoads;
     std::vector<const Feature*> nearbyBuildings;
+    std::unordered_map<const Feature*,PropMotion> movedProps;
     std::deque<Point> history, pursuit;
     std::vector<Crossing> crosswalks;
     std::vector<StreetPerson> pedestrians;
@@ -135,6 +153,7 @@ private:
         bool returning{};
     };
     std::optional<Inspection> inspection;
+    std::optional<Point> airSupport;
     Point lastCheck{1e6f,1e6f}, lastPlayer{1e6f,1e6f};
     unsigned serial{};
     void seedTraffic(float progress);

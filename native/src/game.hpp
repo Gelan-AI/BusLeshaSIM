@@ -90,7 +90,7 @@ struct Bus {
     float cabLength() const { return articulated()?frontSection:length; }
     float trailerLength() const { return length-cabLength(); }
 };
-extern const std::array<Bus,23> buses;
+extern const std::array<Bus,26> buses;
 int doorBayCount(float length);
 float doorBayCenter(float length,int bay);
 bool doorBay(float length,bool cab,bool tail,int bay);
@@ -140,10 +140,11 @@ public:
     bool recover();
     bool skipTo(int stopIndex);
     float ice() const;
+    bool righting() const { return recoveryTime>0.f; }
     bool rightBus();
     void applyContact(Point correction,Point deltaV,float spin);
 private:
     Point lastProjection{};
-    float timeNearStop{};
+    float timeNearStop{},recoveryTime{},recoveryRoll{},recoveryTrailerAngle{};
     void updateNavigation();
 };

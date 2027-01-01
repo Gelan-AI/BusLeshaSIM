@@ -11,7 +11,7 @@ int main(int argc,char** argv) {
     assert(argc==2);
     const Assets resources(argv[1]);
     const Map map(resources.read("novokuznetsk.nkz"));
-    assert(map.routes.size()==41&&buses.size()==23&&map.cityStops.size()>400);
+    assert(map.routes.size()==41&&buses.size()==26&&map.cityStops.size()>400);
     for (const char* number : {"2","8","18","24","23","25*","51*","59","66","67","82","91","345"})
         assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
     {
@@ -78,7 +78,12 @@ int main(int argc,char** argv) {
         for(int i=0;i<500;++i)wet.update(.01f,{true,false,1.f,false,1.f});
         assert(wet.tipped&&std::abs(wet.roll)>1.3f);
         const auto location=wet.position;
-        assert(wet.rightBus()&&wet.roll==0.f&&!wet.tipped&&length(wet.position-location)<.001f);
+        assert(wet.rightBus()&&wet.righting()&&wet.tipped);
+        const float initialRoll=std::abs(wet.roll);
+        wet.update(.44f,{true,false,1.f});
+        assert(std::abs(wet.roll)<initialRoll&&std::abs(wet.roll)>.2f&&wet.tipped);
+        wet.update(1.05f,{true,false,1.f});
+        assert(!wet.righting()&&!wet.tipped&&wet.roll==0.f&&length(wet.position-location)<.001f);
         std::cout<<"Dry and wet grip, side lift, rollover and on-site recovery passed\n";
     }
 

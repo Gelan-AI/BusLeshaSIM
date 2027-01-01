@@ -22,7 +22,7 @@ int main(int argc,char** argv) {
         for(int i=0;i<90;i++)updateHorn(waiting,false,.02f);
         assert(waiting.hornTime==0&&waiting.waitBehind==0);
         Vehicle scrape; scrape.kind=VehicleKind::Sedan;
-        const auto mass=vehicleSpec(scrape.kind).mass;
+        const auto mass=vehicleSpec(scrape).mass;
         vehicleImpact(scrape,{mass*2.f,0},{-.9f,0});
         for(int i=0;i<240;i++)updateWreck(scrape,.01f);
         assert(std::abs(scrape.roll)<.2f&&scrape.dents[1]>.05f);
@@ -60,7 +60,7 @@ int main(int argc,char** argv) {
     const auto other=traffic.all()[0];
     const Point forward{std::sin(other.yaw),std::cos(other.yaw)};
     trip.parked=false;
-    trip.position=other.position-forward*(vehicleSpec(other.kind).length*.5f+trip.bus.length*.43f);
+    trip.position=other.position-forward*(vehicleSpec(other).length*.5f+trip.bus.length*.43f);
     trip.progress=route.nearest(trip.position,other.progress,40);
     trip.yaw=other.yaw;
     trip.speed=other.speed+7;
@@ -68,16 +68,11 @@ int main(int argc,char** argv) {
     traffic.update(trip,.013f);
     assert(traffic.latestCrash().id==1&&traffic.latestCrash().traffic);
     assert(trip.damage>.05f&&trip.shake>=.1f&&trip.speed<old);
-    assert(traffic.police()==Traffic::Police::EnRoute&&traffic.eta()>=8.8f);
-    trip.recover();
-    for(int i=0;i<180;i++)traffic.update(trip,.031f);
-    assert(traffic.police()==Traffic::Police::EnRoute);
-    for(int i=0;i<250&&traffic.police()!=Traffic::Police::Following;i++)traffic.update(trip,.031f);
-    assert(traffic.police()==Traffic::Police::Following);
-    std::array<TrafficNoise,32> sources{};
-    const auto heard=traffic.audible(trip.position,sources);
-    assert(std::any_of(sources.begin(),sources.begin()+heard,[](auto source){return source.siren>.23f;}));
-    std::cout<<"Oriented collision, impulse, damage, dispatch delay and pursuit passed\n";
+    assert(traffic.violations()==1&&traffic.police()==Traffic::Police::None);
+    for(unsigned count=0;count<=16;++count)
+        assert(Traffic::patrolsFor(count)==(count<2?0:std::min(7u,count-1)));
+    assert(trafficModels().size()>=45);
+    std::cout<<"Oriented collision, impulse, damage and patrol thresholds passed\n";
 
     Map checkpoint(resources.read("novokuznetsk.nkz"));
     checkpoint.roads.clear();
@@ -118,7 +113,7 @@ int main(int argc,char** argv) {
         Trip parked(straight,buses[0]);
         const auto approaching=incoming.all().front();
         const auto front=Point{std::sin(approaching.yaw),std::cos(approaching.yaw)};
-        parked.position=approaching.position+front*(parked.bus.cabLength()*.46f+vehicleSpec(approaching.kind).length*.5f);
+        parked.position=approaching.position+front*(parked.bus.cabLength()*.46f+vehicleSpec(approaching).length*.5f);
         parked.yaw=approaching.yaw;
         parked.progress=approaching.progress+8.f;
         incoming.update(parked,.015f);
@@ -129,7 +124,7 @@ int main(int argc,char** argv) {
         stopped.detached=true;
         stopped.speed=0.f;
         hitting.speed=11.f;
-        hitting.position=stopped.position-Point{0.f,vehicleSpec(stopped.kind).length*.5f+hitting.bus.length*.43f};
+        hitting.position=stopped.position-Point{0.f,vehicleSpec(stopped).length*.5f+hitting.bus.length*.43f};
         hitting.progress=stopped.progress-8.f;
         wreck.update(hitting,.015f);
         assert(wreck.latestCrash().id==1&&hitting.damage>0.f&&wreck.violations()==0);
@@ -152,6 +147,12 @@ int main(int argc,char** argv) {
     assert(patrol.violations()==1&&patrol.latestViolation()==Violation::RedLight);
     patrol.update(driver,.02f);
     assert(patrol.violations()==1);
+    assert(patrol.police()==Traffic::Police::None);
+    driver.position={0,stopLine-.05f};
+    patrol.update(driver,.02f);
+    driver.position={0,stopLine+.05f};
+    patrol.update(driver,.02f);
+    assert(patrol.violations()==2&&patrol.police()==Traffic::Police::EnRoute);
     driver.position={-1.6f,134.f};driver.progress=474.f;driver.speed=0.f;
     for(int i=0;i<1100;++i){driver.speed=0.f;patrol.update(driver,.03f);}
     assert(patrol.police()==Traffic::Police::Following&&patrol.officer()==nullptr&&patrol.tickets()==0);
