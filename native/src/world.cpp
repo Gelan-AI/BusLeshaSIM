@@ -1181,7 +1181,8 @@ struct World::Data {
             }
         }
         for(int i=0;i<SurfaceCount;i++) {
-            surface[i]=LoadMaterialDefault();surface[i].shader=shader;
+            surface[i]=LoadMaterialDefault();
+            if(!basicGraphics||i==Leaves)surface[i].shader=shader;
             SetMaterialTexture(&surface[i],MATERIAL_MAP_EMISSION,shadow.texture);
             if(i==Plain||i==RoadPaint||i==Luminous)continue;
             textures[i]=root.texture(i==Leaves?"trees.png":std::string(materials[i])+".jpg");
@@ -1209,8 +1210,9 @@ struct World::Data {
                 UnloadImage(image);
             }
         }
-        ground=LoadMaterialDefault();ground.shader=shader;
+        ground=LoadMaterialDefault();
         if(!basicGraphics) {
+            ground.shader=shader;
             SetMaterialTexture(&ground,MATERIAL_MAP_METALNESS,textures[Grass]);
             SetMaterialTexture(&ground,MATERIAL_MAP_NORMAL,textures[Asphalt]);
             SetMaterialTexture(&ground,MATERIAL_MAP_ROUGHNESS,textures[Concrete]);
@@ -2279,9 +2281,13 @@ struct World::Data {
         const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
         const Vector2 gait{officer?-1.f:float(style%10+1),stride},rest{};
         SetShaderValue(shader,gaitUniform,&gait,SHADER_UNIFORM_VEC2);
+        auto& material=surface[Plain];
+        const auto opaqueShader=material.shader;
+        material.shader=shader;
         if(libraryShader)rlDisableDepthMask();
-        passengers.draw(style,surface[Plain],transform);
+        passengers.draw(style,material,transform);
         if(libraryShader)rlEnableDepthMask();
+        material.shader=opaqueShader;
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
         if(winter&&!officer) {
             const Color coat=shift(Color{53,65,84,255},.68f+random(style+51)*.65f);
