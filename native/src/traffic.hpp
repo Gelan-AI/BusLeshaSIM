@@ -28,6 +28,7 @@ struct Vehicle {
     float departure{};
     Point departureTarget{};
     bool braking{};
+    float sinceBusContact=2.f;
     bool patrol() const { return kind==VehicleKind::Patrol; }
 };
 struct Body { Point position; float yaw, halfWidth, halfLength; };
@@ -46,6 +47,7 @@ struct Crossing {
     Point center,along;
     float halfWidth{},phase{};
     bool controlled{};
+    static constexpr float stopOffset=2.35f;
     bool red(float time) const;
     bool walk(float time) const;
 };
@@ -108,12 +110,13 @@ private:
     std::deque<Point> history, pursuit;
     std::vector<Crossing> crosswalks;
     std::vector<StreetPerson> pedestrians;
-    std::vector<bool> crossingOccupied;
+    std::optional<Point> previousNose;
     float peopleTimer{};
     unsigned nextVehicleId{},citationCount{};
     unsigned fine{},ticketCount{};
     Violation citation=Violation::None;
     void cite(Violation reason);
+    void checkSignals(const Trip& trip,float dt);
     void updatePeople(const Trip& trip,float dt);
     void spawnPedestrians(const Trip& trip);
     bool clearFootpath(Point a,Point b) const;

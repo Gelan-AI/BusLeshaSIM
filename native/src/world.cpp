@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <numeric>
 #include <set>
 #include <unordered_map>
@@ -396,6 +397,43 @@ void main(){
     if(roadPaint==1&&groundTile.z<=0.0)texel.a*=1.-smoothstep(100.,180.,length(cameraPos-worldPos));
     vec3 fog=mix(mix(vec3(.674,.757,.802),vec3(.62,.42,.42),evening),vec3(.061,.083,.15),dark);
     finalColor=vec4(mix(lit,mix(fog,fog*vec3(.68,.75,.81),rainfall),haze),texel.a);
+})";
+
+// This pair keeps the fallback independent of the full city's lighting and terrain shaders.
+constexpr const char* portableVertex=R"(#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+uniform mat4 mvp;
+uniform vec2 gait;
+out vec2 uv;
+out vec4 color;
+void main(){
+    vec3 p=vertexPosition;
+    float stepAmount=gait.y*sign(p.x);
+    float leg=1.0-smoothstep(0.65,0.96,p.y);
+    float arm=smoothstep(0.15,0.26,abs(p.x))*smoothstep(0.75,1.05,p.y);
+    p.z+=stepAmount*(leg*0.19-arm*0.11);
+    p.y+=leg*max(0.0,stepAmount)*0.043;
+    gl_Position=mvp*vec4(p,1.0);
+    uv=vertexTexCoord;
+    color=vertexColor;
+})";
+constexpr const char* portableFragment=R"(#version 330
+in vec2 uv;
+in vec4 color;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform int foliage;
+uniform vec2 gait;
+out vec4 finalColor;
+void main(){
+    vec4 pixel=texture(texture0,uv)*color*colDiffuse;
+    if(foliage==1||gait.x!=0.0){
+        if(pixel.a<0.37)discard;
+        pixel.a=1.0;
+    }
+    finalColor=pixel;
 })";
 
 bool customShaderValid(Shader shader) {
@@ -1043,7 +1081,9 @@ struct World::Data {
     int cameraUniform{},waterUniform{},timeUniform{},headLampUniform{},lampDirectionUniform{},rainUniform{};
     int daylightUniform{},lightsUniform{},lampCountUniform{},luminousUniform{},windowsUniform{};
     DayPhase phase=DayPhase::Day;
-    bool winter=false,basicGraphics=false;
+    bool winter=false,basicGraphics=false,libraryShader=false;
+    static constexpr int groundSampleSize=64;
+    std::array<std::array<Color,groundSampleSize*groundSampleSize>,8> groundSamples{};
     int winterUniform{},snowSurfaceUniform{};
     std::unordered_map<std::int64_t,ChunkIndex> index;
     std::unordered_map<std::int64_t,ChunkMesh> chunks;
@@ -1077,13 +1117,21 @@ struct World::Data {
         }
         basicGraphics=!customShaderValid(shader);
         if(basicGraphics) {
+            TraceLog(LOG_WARNING,"Using the lightweight textured city renderer");
+            shader=LoadShaderFromMemory(portableVertex,portableFragment);
+        }
+        libraryShader=!customShaderValid(shader);
+        if(libraryShader) {
             TraceLog(LOG_WARNING,"Using raylib's built-in renderer for the city");
             // Keep the library's shared shader locations immutable.
             shader={rlGetShaderIdDefault(),rlGetShaderLocsDefault()};
             if(!IsShaderValid(shader))
                 throw std::runtime_error("Не удалось запустить базовую отрисовку OpenGL.");
         }
-        const auto location=[&](const char* name){return basicGraphics?-1:GetShaderLocation(shader,name);};
+        const auto location=[&](std::string_view name) {
+            if(libraryShader||(basicGraphics&&name!="gait"&&name!="foliage"))return -1;
+            return GetShaderLocation(shader,name.data());
+        };
         cameraUniform=location("cameraPos");
         headLampUniform=location("headLamp");
         lampDirectionUniform=location("lampDirection");
@@ -1143,6 +1191,23 @@ struct World::Data {
             SetTextureFilter(textures[i],TEXTURE_FILTER_ANISOTROPIC_16X);
             SetTextureWrap(textures[i],TEXTURE_WRAP_REPEAT);
             SetMaterialTexture(&surface[i],MATERIAL_MAP_DIFFUSE,textures[i]);
+        }
+        if(basicGraphics) {
+            constexpr std::array<const char*,8> names{{"grass.jpg","grass.jpg","gravel.jpg","asphalt.jpg",
+                "concrete.jpg","gravel.jpg","water.jpg","photo-rubber.jpg"}};
+            for(std::size_t i=0;i<names.size();++i) {
+                const auto bytes=root.read(names[i]);
+                auto image=LoadImageFromMemory(".jpg",bytes.data(),int(bytes.size()));
+                if(!IsImageValid(image)) {
+                    groundSamples[i].fill(WHITE);
+                    continue;
+                }
+                ImageResize(&image,groundSampleSize,groundSampleSize);
+                auto* pixels=LoadImageColors(image);
+                std::copy_n(pixels,groundSamples[i].size(),groundSamples[i].begin());
+                UnloadImageColors(pixels);
+                UnloadImage(image);
+            }
         }
         ground=LoadMaterialDefault();ground.shader=shader;
         if(!basicGraphics) {
@@ -1226,7 +1291,7 @@ struct World::Data {
         if(shadow.id)UnloadRenderTexture(shadow);
         MemFree(caster.maps);MemFree(ground.maps);
         if(customShaderValid(depth))UnloadShader(depth);
-        if(!basicGraphics)UnloadShader(shader);
+        if(!libraryShader)UnloadShader(shader);
     }
     float height(Point p)const{
         constexpr float cell=terrainStep;
@@ -1317,13 +1382,30 @@ struct World::Data {
                 {222,230,240,255},{215,225,235,255},{199,207,220,255},{127,135,148,255},
                 {204,213,225,255},{180,191,205,255},{167,196,219,255},{191,185,192,255}}};
             const auto& palette=winter?snow:summer;
-            std::vector<Color> colors;
-            colors.reserve(mask.bytes().size());
-            for(auto pixel:mask.bytes())colors.push_back(palette[pixel]);
-            Image image{colors.data(),GroundMask::resolution,GroundMask::resolution,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            constexpr int size=GroundMask::resolution;
+            // Each tile spans an integer number of material repeats, including at negative map coordinates.
+            constexpr std::array<int,8> repeats{{35,35,28,36,49,28,18,42}};
+            std::array<std::array<std::uint8_t,size>,repeats.size()> coordinates{};
+            for(std::size_t material=0;material<repeats.size();++material)
+                for(int i=0;i<size;++i)
+                    coordinates[material][i]=(i*repeats[material]*groundSampleSize/size)%groundSampleSize;
+            std::vector<Color> colors(mask.bytes().size());
+            for(int y=0;y<size;++y)for(int x=0;x<size;++x) {
+                const auto offset=std::size_t(y)*size+x;
+                const auto cover=mask.bytes()[offset];
+                const int u=coordinates[cover][x],v=coordinates[cover][y];
+                const auto detail=groundSamples[cover][v*groundSampleSize+u];
+                const auto base=palette[cover];
+                const float contrast=winter?.27f:.58f;
+                const auto channel=[&](unsigned char value,unsigned char texel) {
+                    return static_cast<unsigned char>(std::clamp(int(value+(int(texel)-128)*contrast),0,255));
+                };
+                colors[offset]={channel(base.r,detail.r),channel(base.g,detail.g),channel(base.b,detail.b),255};
+            }
+            Image image{colors.data(),size,size,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
             auto texture=LoadTextureFromImage(image);
             GenTextureMipmaps(&texture);
-            SetTextureFilter(texture,TEXTURE_FILTER_TRILINEAR);
+            SetTextureFilter(texture,TEXTURE_FILTER_ANISOTROPIC_4X);
             SetTextureWrap(texture,TEXTURE_WRAP_CLAMP);
             return texture;
         }
@@ -1935,7 +2017,7 @@ struct World::Data {
             requests.push_back({nx,nz,d-dot(v,forward)*.36f});
         }
         std::sort(requests.begin(),requests.end(),[](auto a,auto b){return a.priority<b.priority;});
-        const std::size_t budget=entryWarmup?10:2;
+        const std::size_t budget=entryWarmup?4:1;
         for(std::size_t i=0;i<std::min(budget,requests.size());i++) {
             const auto req=requests[i];
             chunks.emplace(tileKey(req.x,req.z),build(req.x,req.z));
@@ -1952,7 +2034,7 @@ struct World::Data {
         m.maps[MATERIAL_MAP_DIFFUSE].color=WHITE;
     }
     void finish(Surface material) {
-        if(currentFinish==material)return;
+        if(libraryShader||currentFinish==material)return;
         currentFinish=material;
         int foliage=material==Leaves;
         SetShaderValue(shader,foliageUniform,&foliage,SHADER_UNIFORM_INT);
@@ -2002,7 +2084,9 @@ struct World::Data {
         auto& diffuse=surface[Plain].maps[MATERIAL_MAP_DIFFUSE];
         const auto old=diffuse.texture;
         diffuse.texture=contactShadow;
+        rlDisableDepthMask();
         object(shadowPlane,Plain,v3(center,floor+.045f),{width,1,length},{255,255,255,static_cast<unsigned char>(std::clamp(int(217*intensity),0,255))},yaw);
+        rlEnableDepthMask();
         diffuse.texture=old;
     }
     void smoke(Point origin,float floor,float damage,Point velocity) {
@@ -2041,10 +2125,10 @@ struct World::Data {
         diffuse.texture=old;
         smokePuffs.clear();
     }
-    void vehicle(const Vehicle& traffic,bool doorOpen=false) {
+    void vehicle(const Vehicle& traffic,bool doorOpen,bool close) {
         const auto& spec=vehicleSpec(traffic.kind);
         const float y=traffic.road?height(traffic.position)+.028f:drivingY(traffic.position);
-        groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
+        if(close)groundShadow(traffic.position+Point{.33f,.21f},y,spec.width*1.7f,spec.length*1.3f,traffic.yaw,.75f);
         const auto& parts=carShapes[std::size_t(traffic.kind)];
         const float tip=traffic.roll;
         const float halfHeight=spec.height*.49f;
@@ -2058,22 +2142,22 @@ struct World::Data {
         object(parts[Shell],PaintIvory,origin,{1,1,1},shift(traffic.paint,1-.36f*traffic.damage),traffic.yaw,roll);
         object(parts[Windows],Glass,origin,{1,1,1},WHITE,traffic.yaw,roll);
         object(parts[Details],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
-        object(parts[Lamps],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
+        if(close)object(parts[Lamps],Plain,origin,{1,1,1},WHITE,traffic.yaw,roll);
         const Vector2 normalMesh{};
         SetShaderValue(shader,extentUniform,&normalMesh,SHADER_UNIFORM_VEC2);
         const Point forward{std::sin(traffic.yaw),std::cos(traffic.yaw)}, right=rightOf(forward);
-        if(phase!=DayPhase::Day&&!traffic.detached)for(float side:{-1.f,1.f}) {
+        if(close&&phase!=DayPhase::Day&&!traffic.detached)for(float side:{-1.f,1.f}) {
             const auto front=traffic.position+forward*(spec.length*.5f+.052f)+right*(side*spec.width*.36f);
             const auto rear=traffic.position-forward*(spec.length*.5f+.044f)+right*(side*spec.width*.38f);
             block(v3(front,y+.686f),{.17f,.076f,.048f},{252,235,199,255},Luminous,traffic.yaw);
             block(v3(rear,y+.682f),{.12f,.067f,.051f},{207,42,38,255},Luminous,traffic.yaw);
         }
-        if(traffic.braking&&!traffic.detached)for(float side:{-1.f,1.f}) {
+        if(close&&traffic.braking&&!traffic.detached)for(float side:{-1.f,1.f}) {
             auto lamp=traffic.position-forward*(spec.length*.5f+.027f)+right*(side*spec.width*.37f);
             block(v3(lamp,y+.696f),{.16f,.068f,.067f},{252,54,30,255},Plain,traffic.yaw);
         }
-        smoke(traffic.position+forward*(spec.length*.33f),y+spec.height*.59f,traffic.damage,
-              traffic.detached?traffic.momentum:forward*traffic.speed);
+        if(close)smoke(traffic.position+forward*(spec.length*.33f),y+spec.height*.59f,traffic.damage,
+                     traffic.detached?traffic.momentum:forward*traffic.speed);
         if(doorOpen) {
             const auto openDoor=traffic.position-right*1.14f+forward*.42f;
             block(v3(openDoor,y+.78f),{.068f,.69f,.95f},{217,222,221,255},PaintIvory,traffic.yaw+1.01f);
@@ -2189,12 +2273,15 @@ struct World::Data {
         const float stride=step==0?0:std::sin(step);
         groundShadow(point,floor,.74f,1.08f,yaw,.86f);
         finish(Plain);
-        const auto rotation=MatrixMultiply(MatrixRotateX(tilt),MatrixRotateY(yaw+idle));
+        const float walkingLean=libraryShader?stride*.042f:0.f;
+        const auto rotation=MatrixMultiply(MatrixRotateX(tilt+walkingLean),MatrixRotateY(yaw+idle));
         const auto translation=MatrixTranslate(point.x,floor+.018f*std::abs(stride),point.z);
         const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
         const Vector2 gait{officer?-1.f:float(style%10+1),stride},rest{};
         SetShaderValue(shader,gaitUniform,&gait,SHADER_UNIFORM_VEC2);
+        if(libraryShader)rlDisableDepthMask();
         passengers.draw(style,surface[Plain],transform);
+        if(libraryShader)rlEnableDepthMask();
         SetShaderValue(shader,gaitUniform,&rest,SHADER_UNIFORM_VEC2);
         if(winter&&!officer) {
             const Color coat=shift(Color{53,65,84,255},.68f+random(style+51)*.65f);
@@ -2329,7 +2416,7 @@ struct World::Data {
         const float yaw=std::atan2(crossing.along.x,crossing.along.z);
         const bool red=crossing.red(time),walk=crossing.walk(time);
         for(float side:{-1.f,1.f}) {
-            const auto pole=crossing.center+across*(crossing.halfWidth+.68f)*side+crossing.along*2.35f*side;
+            const auto pole=crossing.center+across*(crossing.halfWidth+.68f)*side+crossing.along*Crossing::stopOffset*side;
             const float floor=height(pole);
             constexpr Color dark{42,48,50,255};
             block(v3(pole,floor+1.86f),{.10f,3.72f,.10f},{111,116,117,255},Plain,yaw);
@@ -2750,7 +2837,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     nearby.reserve(144);
     std::array<Vector4,22> lights{};
     std::vector<Vector4> movingLights;
-    if(phase!=DayPhase::Day)for(const auto& car:traffic.all()) {
+    if(!d.basicGraphics&&phase!=DayPhase::Day)for(const auto& car:traffic.all()) {
         if(car.detached)continue;
         const Point direction{std::sin(car.yaw),std::cos(car.yaw)};
         const auto beam=car.position+direction*(vehicleSpec(car.kind).length*.5f+6.f);
@@ -2819,7 +2906,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
             DrawMesh(chunk.snowbanks,d.surface[Plain],MatrixIdentity());
         }
         for(int i=0;i<SurfaceCount;++i) {
-            if(i==Grass||(i==Luminous&&phase==DayPhase::Day)||!chunk.meshes[i].vertexCount)continue;
+            if(i==Grass||(i==Leaves&&d.libraryShader)||(i==Luminous&&phase==DayPhase::Day)||!chunk.meshes[i].vertexCount)continue;
             d.finish(static_cast<Surface>(i));
             const float water=i==Water?1.f:0.f;
             SetShaderValue(d.shader,d.waterUniform,&water,SHADER_UNIFORM_FLOAT);
@@ -2832,15 +2919,27 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     if(!d.basicGraphics)lightArea(p,67.f);
     SetShaderValue(d.shader,d.waterUniform,&still,SHADER_UNIFORM_FLOAT);
     const auto* officer=traffic.officer();
-    for(const auto& car:traffic.all())if(length(car.position-p)<(car.patrol()?190.f:315.f))
-        d.vehicle(car,officer&&car.audioId==traffic.inspectionCar()&&length(officer->position-car.position)<2.05f);
+    const Point cameraPosition{d.camera.position.x,d.camera.position.z};
+    const auto side=rightOf(view);
+    const float horizontalTangent=std::tan(d.camera.fovy*pi/360.f)*float(GetRenderWidth())/std::max(1,GetRenderHeight());
+    const auto inView=[&](Point point,float margin) {
+        const auto offset=point-cameraPosition;
+        const float depth=dot(offset,view);
+        return depth>=-margin&&std::abs(dot(offset,side))<=std::max(0.f,depth)*horizontalTangent*1.35f+margin;
+    };
+    for(const auto& car:traffic.all()) {
+        const float range=length(car.position-p);
+        if(range>315.f||!inView(car.position,15.f))continue;
+        d.vehicle(car,officer&&car.audioId==traffic.inspectionCar()&&length(officer->position-car.position)<2.05f,
+                  range<118.f||car.patrol());
+    }
     if(officer)d.policeOfficer(*officer);
     d.landmarkNames(p,signFont);
     d.streetSigns(p,signFont);
     for(const auto& crossing:traffic.crossings())
         if(length(crossing.center-p)<125.f)d.signal(crossing,trip.elapsed);
     for(const auto& person:traffic.people())
-        if(length(person.position-p)<105.f)
+        if(length(person.position-p)<105.f&&inView(person.position,4.f))
             d.pedestrian(person.position,person.yaw,int(person.style),person.step,0.f,
                          std::min(1.55f,person.down*6.f));
     d.walkingRiders(trip);
@@ -2848,6 +2947,18 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         if(length(stop.road-p)<270.f)d.canopy(trip,stop,traffic,signFont);
     }
     if(d.cameraMode!=1)d.bus(trip);
+    if(d.libraryShader) {
+        // The built-in shader blends transparent texels without discarding them.
+        // Draw foliage after opaque geometry and keep its cards out of the depth buffer.
+        auto& leaves=d.surface[Leaves];
+        leaves.maps[MATERIAL_MAP_DIFFUSE].color=basicTint;
+        rlDisableDepthMask();
+        for(const auto& [key,chunk]:d.chunks)
+            if(visible(chunk)&&chunk.meshes[Leaves].vertexCount)
+                DrawMesh(chunk.meshes[Leaves],leaves,MatrixIdentity());
+        rlEnableDepthMask();
+        leaves.maps[MATERIAL_MAP_DIFFUSE].color=WHITE;
+    }
     d.drawSmoke();
     rlEnableBackfaceCulling();
     EndMode3D();

@@ -114,6 +114,15 @@ int main(int argc,char** argv) {
         assert(std::any_of(test.all().begin(),test.all().end(),[&](const Vehicle& v) {
             return v.audioId==1&&v.speed<.3f&&length(v.position-waiting.position)>8.f;
         }));
+        Traffic incoming(checkpoint,straight);
+        Trip parked(straight,buses[0]);
+        const auto approaching=incoming.all().front();
+        const auto front=Point{std::sin(approaching.yaw),std::cos(approaching.yaw)};
+        parked.position=approaching.position+front*(parked.bus.cabLength()*.46f+vehicleSpec(approaching.kind).length*.5f);
+        parked.yaw=approaching.yaw;
+        parked.progress=approaching.progress+8.f;
+        incoming.update(parked,.015f);
+        assert(incoming.violations()==0);
         Traffic wreck(checkpoint,straight);
         Trip hitting(straight,buses[0]);
         auto& stopped=const_cast<Vehicle&>(wreck.all()[0]);
@@ -130,8 +139,17 @@ int main(int argc,char** argv) {
     Trip driver(straight,buses[0]);
     assert(patrol.crossings().size()==1&&patrol.crossings().front().controlled);
     driver.elapsed=65.f-patrol.crossings().front().phase;
-    driver.position={0,100.f-driver.bus.cabLength()*.48f};
+    const float stopLine=100.f-Crossing::stopOffset-driver.bus.cabLength()*.487f;
+    driver.position={0,stopLine+.05f};
     driver.yaw=0.f;driver.speed=4.f;driver.progress=435.f;
+    patrol.update(driver,.02f);
+    assert(patrol.violations()==0); // A bus already past the line gets no retroactive citation.
+    driver.position={0,stopLine-.05f};
+    patrol.update(driver,.02f);
+    assert(patrol.violations()==0);
+    driver.position={0,stopLine+.05f};
+    patrol.update(driver,.02f);
+    assert(patrol.violations()==1&&patrol.latestViolation()==Violation::RedLight);
     patrol.update(driver,.02f);
     assert(patrol.violations()==1);
     driver.position={-1.6f,134.f};driver.progress=474.f;driver.speed=0.f;

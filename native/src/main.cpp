@@ -2,6 +2,7 @@
 #include "world.hpp"
 #include "audio.hpp"
 #include "raymath.h"
+#include "rlgl.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,6 +13,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#ifdef _WIN32
+extern "C" bool windowMousePosition(float width,float height,float* x,float* y);
+#endif
 
 namespace {
 constexpr Color back{16,20,24,255}, surface{25,31,37,255}, outline{48,58,65,255};
@@ -81,12 +86,18 @@ struct UI {
     }
     ~UI(){UnloadFont(regular);UnloadFont(bold);}
     void capture() {
-        const int width=std::max(1,GetScreenWidth());
-        const int height=std::max(1,GetScreenHeight());
+        const int width=std::max(1,GetRenderWidth());
+        const int height=std::max(1,GetRenderHeight());
         scale=std::min(width/uiW,height/uiH);
         offset={(width-uiW*scale)*.5f,(height-uiH*scale)*.5f};
         camera={offset,{0,0},0,scale};
-        mouse=GetScreenToWorld2D(GetMousePosition(),camera);
+        const auto raw=GetMousePosition();
+        Vector2 pointer{raw.x*width/std::max(1,GetScreenWidth()),
+                        raw.y*height/std::max(1,GetScreenHeight())};
+#ifdef _WIN32
+        windowMousePosition(float(width),float(height),&pointer.x,&pointer.y);
+#endif
+        mouse=GetScreenToWorld2D(pointer,camera);
         hit=IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     }
     void begin()const{BeginMode2D(camera);}
@@ -341,7 +352,7 @@ public:
             SetTextureFilter(skies[i],TEXTURE_FILTER_BILINEAR);
             SetTextureWrap(skies[i],TEXTURE_WRAP_REPEAT);
         }
-        if(skies[0].id&&!world.basicGraphics()) {
+        if(skies[0].id) {
             skyShader=LoadShaderFromMemory(nullptr,skyFragment);
             skyView=GetShaderLocation(skyShader,"skyView");
             skyRain=GetShaderLocation(skyShader,"skyRain");
@@ -452,7 +463,10 @@ public:
         }
         if(pressed(KEY_T)) {
             const bool underBridge=trip->heightKnown&&world.surfaceHeight(trip->position,true)-trip->height>1.f;
-            if(!trip->falling&&!underBridge&&trip->recover())say("Автобус возвращён к текущей остановке");
+            if(!trip->falling&&!underBridge&&trip->recover()) {
+                traffic->relocate(*trip);
+                say("Автобус возвращён к текущей остановке");
+            }
         }
         if(pressed(KEY_M)){audio.toggleMute();say(audio.muted()?"Звук выключен":"Звук включён");}
         if(pressed(KEY_V))audio.message(trip->doors?"@arrival":"@next",trip->stop().name,true);
@@ -553,13 +567,15 @@ public:
     void sky(const Camera3D& camera)const{
         int w=GetScreenWidth(),h=GetScreenHeight();
         const auto id=std::size_t(phase);
-        if(skyView>=0) {
-            const auto forward=Vector3Subtract(camera.target,camera.position);
-            const Vector3 view{std::atan2(forward.x,forward.z),
-                               std::atan2(forward.y,std::hypot(forward.x,forward.z)),float(w)/float(h)};
-            constexpr std::array<float,3> panoramaShift{0.f,.336f,0.f};
+        const auto forward=Vector3Subtract(camera.target,camera.position);
+        const float yaw=std::atan2(forward.x,forward.z);
+        const float pitch=std::atan2(forward.y,std::hypot(forward.x,forward.z));
+        const float aspect=float(w)/std::max(1,h);
+        constexpr std::array<float,3> panoramaShift{0.f,.336f,0.f};
+        const auto panorama=skies[id];
+        if(skyView>=0&&panorama.id) {
+            const Vector3 view{yaw,pitch,aspect};
             const Vector2 mode{float(id),panoramaShift[id]};
-            const auto panorama=skies[id];
             SetShaderValue(skyShader,skyView,&view,SHADER_UNIFORM_VEC3);
             SetShaderValue(skyShader,skyRain,&rain,SHADER_UNIFORM_FLOAT);
             SetShaderValue(skyShader,skyMode,&mode,SHADER_UNIFORM_VEC2);
@@ -569,9 +585,39 @@ public:
             EndShaderMode();
             return;
         }
-        constexpr Color top[]={{94,150,194,255},{59,57,98,255},{8,14,34,255}};
-        constexpr Color horizon[]={{200,217,217,255},{232,136,83,255},{39,49,73,255}};
-        DrawRectangleGradientV(0,0,w,h,top[id],horizon[id]);
+        if(panorama.id) {
+            // Project the same panorama when the driver accepts no custom shaders.
+            constexpr int columns=28, rows=16;
+            constexpr float pi=3.141592654f;
+            const float tangent=std::tan(camera.fovy*pi/360.f),sinPitch=std::sin(pitch),cosPitch=std::cos(pitch);
+            std::array<Vector2,(columns+1)*(rows+1)> samples{};
+            auto cell=[&](int x,int y)->Vector2& {return samples[y*(columns+1)+x];};
+            for(int y=0;y<=rows;++y)for(int x=0;x<=columns;++x) {
+                const float viewX=(2.f*x/columns-1.f)*tangent*aspect;
+                const float viewY=(1.f-2.f*y/rows)*tangent;
+                const float rayY=sinPitch+viewY*cosPitch,rayZ=cosPitch-viewY*sinPitch;
+                cell(x,y)={.5f+(yaw-std::atan2(viewX,rayZ))/(2*pi)+panoramaShift[id],
+                    std::clamp(.5f-std::atan2(rayY,std::hypot(viewX,rayZ))/pi,0.f,.503f)};
+            }
+            rlSetTexture(panorama.id);
+            rlBegin(RL_QUADS);
+            rlColor4ub(255,255,255,255);
+            for(int y=0;y<rows;++y)for(int x=0;x<columns;++x) {
+                const auto center=cell(x,y).x;
+                const auto emit=[&](int i,int j) {
+                    const auto uv=cell(i,j);
+                    rlTexCoord2f(center+std::remainder(uv.x-center,1.f),uv.y);
+                    rlVertex2f(float(w)*i/columns,float(h)*j/rows);
+                };
+                emit(x,y);emit(x,y+1);emit(x+1,y+1);emit(x+1,y);
+            }
+            rlEnd();
+            rlSetTexture(0);
+        } else {
+            constexpr Color top[]={{94,150,194,255},{59,57,98,255},{8,14,34,255}};
+            constexpr Color horizon[]={{200,217,217,255},{232,136,83,255},{39,49,73,255}};
+            DrawRectangleGradientV(0,0,w,h,top[id],horizon[id]);
+        }
         if(rain>.01f)DrawRectangleGradientV(0,0,w,int(h*.75f),
             alpha({62,71,85,255},int(194*rain)),alpha({110,123,136,255},int(145*rain)));
     }
@@ -945,7 +991,7 @@ public:
     }
     void draw(float dt){
         BeginDrawing();ClearBackground(back);
-        if(trip){
+        if(trip&&screen!=Screen::RouteMap){
             const float step=screen==Screen::Trip?dt:0.f;
             const auto camera=world.prepareView(*trip,step);
             sky(camera);
@@ -986,15 +1032,20 @@ int main(int argc,char** argv) {
     SetConfigFlags(flags);
     const char* stage="OpenGL 3.3";
     try {
-        InitWindow(1920,1080,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
+        // Open within smaller displays before resizing. Raylib retains the initial framebuffer offset.
+        InitWindow(960,540,"НКЗ.ТРАНЗИТ — автобусный симулятор Новокузнецка");
         if(!IsWindowReady())throw std::runtime_error("Could not initialize the graphics device.");
         SetWindowMinSize(960,540);
         const int monitor=GetCurrentMonitor();
         const int width=std::min(1920,GetMonitorWidth(monitor));
         const int height=std::min(1080,GetMonitorHeight(monitor));
-        if(width>=960&&height>=540&&(width<1920||height<1080)){
+        if(width>=960&&height>=540){
             const int fit=std::min(width,height*16/9);
-            SetWindowSize(fit,fit*9/16);
+            const int fittedHeight=fit*9/16;
+            const auto origin=GetMonitorPosition(monitor);
+            SetWindowSize(fit,fittedHeight);
+            SetWindowPosition(int(origin.x)+(GetMonitorWidth(monitor)-fit)/2,
+                              int(origin.y)+(GetMonitorHeight(monitor)-fittedHeight)/2);
         }
         SetExitKey(KEY_NULL);
         SetTargetFPS(60);

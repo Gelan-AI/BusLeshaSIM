@@ -24,6 +24,18 @@ std::span<const unsigned char> embeddedAssets() {
 
 #ifdef _WIN32
 #include <cstdio>
+extern "C" void* GetWindowHandle(void);
+
+extern "C" bool windowMousePosition(float width,float height,float* x,float* y) {
+    const auto window=static_cast<HWND>(GetWindowHandle());
+    POINT cursor{};
+    RECT client{};
+    if(!GetCursorPos(&cursor)||!ScreenToClient(window,&cursor)||!GetClientRect(window,&client)||
+       client.right<=0||client.bottom<=0)return false;
+    *x=cursor.x*width/client.right;
+    *y=cursor.y*height/client.bottom;
+    return true;
+}
 
 void showStartupError(const char* message) {
     wchar_t details[1024]{};
