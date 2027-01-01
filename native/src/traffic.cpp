@@ -605,7 +605,8 @@ void Traffic::patrol(const Trip& trip,float dt) {
             if(intercept&&police.tactic==0&&advance>clearance+11.f)police.tactic=1;
             if(intercept&&police.tactic==1&&std::abs(dot(relative,side))<.8f) {
                 police.tactic=2;
-                police.blockPoint=police.position+forward*(5.f+std::min(trip.speed*.35f,7.f));
+                police.blockYaw=trip.yaw;
+                police.blockPoint=police.position+forward*std::clamp(police.speed*police.speed/17.f+2.f,7.f,27.f);
             }
             if(intercept&&police.tactic==2) {
                 waypoint=police.blockPoint;
@@ -636,17 +637,21 @@ void Traffic::patrol(const Trip& trip,float dt) {
             waypoint=police.position+forward*5.5f+side*(flank*7.3f-across);
         }
         const float gap=length(waypoint-police.position);
-        const float steering=angleDiff(police.yaw,angle(waypoint-police.position));
+        const float steering=angleDiff(police.yaw,!shoulder&&police.tactic==2?police.blockYaw:angle(waypoint-police.position));
         const float nextYaw=police.yaw+std::clamp(steering,-2.2f*dt,2.2f*dt);
         const float parkedRadius=trip.bus.length*.5f+(shoulder?11.f:8.f);
         float target=0.f;
         if(shoulder&&gap>2.8f&&distance>=parkedRadius) {
             target=std::clamp(gap*.85f,1.4f,11.f)*std::max(.28f,1.f-std::abs(steering)*.53f);
         } else if(!shoulder&&(trip.speed>=.65f||distance>=parkedRadius)) {
-            target=std::min(std::clamp(trip.speed+(gap-(rank?5.f:13.f))*.65f,0.f,39.f),
+            const float reserve=distance<130.f?(rank%3==0?3.5f:2.f):13.f;
+            target=std::min(std::clamp(trip.speed+(gap-reserve)*.65f,0.f,39.f),
                             39.f-32.f*std::min(1.f,std::abs(steering)));
         }
-        if(!shoulder&&police.tactic==2)target=std::min(16.f,followingSpeed(gap,0.f,.85f));
+        if(!shoulder&&police.tactic==2) {
+            const float distanceLeft=dot(waypoint-police.position,heading(police.blockYaw));
+            target=std::min(police.speed,std::sqrt(15.f*std::max(0.f,distanceLeft-.4f)));
+        }
         const auto axis=heading(nextYaw),lateral=rightOf(axis);
         auto giveSpace=[&](Body ahead,float speed) {
             const auto delta=ahead.position-police.position;

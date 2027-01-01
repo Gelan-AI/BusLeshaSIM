@@ -16,7 +16,7 @@ struct Vehicle {
     Point position{}, slide{}, momentum{};
     float yaw{}, speed{}, progress{}, wanted{}, spin{}, damage{}, spinVelocity{};
     float roll{}, rollSpeed{}, detachedTime{}, hornTime{}, hornCooldown{}, waitBehind{};
-    float laneOffset{},pursuitDelay{};
+    float laneOffset{},pursuitDelay{},blockYaw{};
     int tactic{};
     Point blockPoint{};
     std::array<float,4> dents{};
