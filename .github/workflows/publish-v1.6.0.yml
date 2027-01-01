@@ -1,0 +1,46 @@
+name: Publish v1.6.0
+on:
+  push:
+    branches: [publish/v1.6.0]
+    paths: [.github/workflows/publish-v1.6.0.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-v1.6.0
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 4ecd7ebbbeede23ae49e493ce92f56cd3b5d0b6a
+      BUILD_RUN: '53120900261'
+      ARTIFACT: '18393154059'
+      ARTIFACT_DIGEST: 58ad30c75e492a161df953704c0d8c5a202abccc17381512eadaad4dcf8fa5bb
+    steps:
+      - name: Verify the build and publish v1.6.0
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          read -r status conclusion head_sha < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" \
+            --jq '[.status,.conclusion,.head_sha] | join(" ")')
+          test "$status" = completed
+          test "$conclusion" = success
+          test "$head_sha" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$ARTIFACT_DIGEST" | sha256sum --check
+          mkdir windows-release
+          unzip -q windows-artifact.zip -d windows-release
+          cd windows-release
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - Все предусмотренные дверьми проёмы открываются. Пассажиры распределяются между дверями обеих секций.
+          - Добавлены 12 моделей, включая ГАЗель NEXT, Ford Transit, Sprinter и сочленённый Volgabus-6271. Всего 23 модели.
+          - На карте 495 остановочных точек и 41 игровой маршрут, включая № 18 и 24. Клавиша N открывает карту для перемещения к остановке впереди.
+          - Добавлена зима со снегопадом, льдом, сугробами, елями и зимней одеждой.
+          - Патрули объезжают автобус сбоку и останавливаются впереди. Устранены дубли разметки на близких параллельных участках.
+          - Пешеходы уступают автобусу, а кузов на малой скорости остаётся ровным. Full HD доступно на мониторах подходящего размера.
+          NOTES
+          gh release create v1.6.0 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "НКЗ.ТРАНЗИТ v1.6.0" --notes-file notes.md \
+            NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
