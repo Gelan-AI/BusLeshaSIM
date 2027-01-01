@@ -1,0 +1,36 @@
+name: Publish v1.7.0
+on:
+  push:
+    branches: [publish/v1.7.0]
+    paths: [.github/workflows/publish-v1.7.0.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: b6387d38309f272367f9bfd02f7fa4faaa43bd4f
+      BUILD_RUN: '53155386943'
+      ARTIFACT: '18407682859'
+      DIGEST: a3b0883d457485c60b1e8a6df39c1dda5ba519ceac895f9b20dc1ffb743c0254
+    steps:
+      - name: Verify and publish the Windows x64 build
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - Плавное восстановление автобуса по R с сохранением захвата мыши. Повышена точность глубины наружной камеры. Повторные совпадающие платформы рисуются один раз.
+          - С двух нарушений прибывает один патруль, с четырёх звучит громкоговоритель, с пяти патрули мешают проезду. С десяти видны вспышки и автобус получает урон. На пятнадцатом нарушении появляется вертолёт.
+          - 47 вариантов дорожного транспорта и 26 автобусов в диспетчерской. Скорая и пожарная машина используют световые и звуковые сигналы.
+          - Сугробы замедляют автобус. Часть уличных объектов падает от удара. В парковочных зонах OSM показаны стоянка и местные манёвры.
+          - У прохожих и пассажиров стало больше вариантов одежды и движений. Появились люди, сидящие на остановках, беседующие прохожие и собаки.
+          NOTES
+          gh release create v1.7.0 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "НКЗ.ТРАНЗИТ v1.7.0" --notes-file notes.md NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
