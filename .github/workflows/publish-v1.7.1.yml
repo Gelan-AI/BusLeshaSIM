@@ -1,0 +1,36 @@
+name: Publish v1.7.1
+on:
+  push:
+    branches: [publish/v1.7.1]
+    paths: [.github/workflows/publish-v1.7.1.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: d501cf1b4962edb0f318249745d15c2062b33850
+      BUILD_RUN: '53163314362'
+      ARTIFACT: '18412060499'
+      DIGEST: e00ca2d5e462223de5165abde57b0242a16dc7d23b1bece69f6b1aacf1fd500b
+    steps:
+      - name: Verify and publish the Windows x64 build
+        run: |
+          cd "$RUNNER_TEMP"
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_sha]|join(" ")')"
+          test "$actual" = "completed success $SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > windows-artifact.zip
+          printf '%s  windows-artifact.zip\n' "$DIGEST" | sha256sum --check
+          unzip -q windows-artifact.zip
+          sha256sum --check SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          - Наружная камера поднимается почти вертикально над автобусом. Из кабины можно смотреть выше.
+          - Автобус быстрее поворачивает на скорости до 50 км/ч. Раскачивание от руля плавно появляется выше 50 км/ч.
+          - Сугробы заметнее и встречаются у обычных улиц, включая участки, разбитые на короткие дорожные отрезки.
+          - Ночью свечение ограничено стёклами на фасадных текстурах.
+          - Дворец культуры КМК на проспекте Металлургов, 20, получил фасад с фотографии своего здания.
+          NOTES
+          gh release create v1.7.1 --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "НКЗ.ТРАНЗИТ v1.7.1" --notes-file notes.md NKZ-Transit.exe NKZ-Transit-Windows-x64.zip SHA256SUMS.txt
