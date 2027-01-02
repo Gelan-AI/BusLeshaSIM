@@ -119,6 +119,16 @@ float Terrain::at(Point p) const {
     const auto offset=iz*width+ix;
     return std::lerp(std::lerp(samples[offset],samples[offset+1],fx-ix),std::lerp(samples[offset+width],samples[offset+width+1],fx-ix),fz-iz)*.25f;
 }
+void Map::loadSignals(std::span<const unsigned char> bytes) {
+    std::istringstream input(std::string(bytes.begin(),bytes.end()));
+    MappedSignal signal;
+    while(input>>signal.center.x>>signal.center.z>>signal.along.x>>signal.along.z>>
+          signal.halfWidth>>signal.phase>>signal.stopOffset) {
+        signal.along=unit(signal.along);
+        signals.push_back(signal);
+    }
+}
+
 void Map::loadElectric(std::span<const unsigned char> bytes) {
     std::istringstream input(std::string(bytes.begin(),bytes.end()));
     char type{};

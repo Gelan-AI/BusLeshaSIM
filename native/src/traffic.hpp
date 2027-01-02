@@ -31,8 +31,8 @@ struct Vehicle {
     float roadStart{}, roadLength{};
     float departure{};
     Point departureTarget{};
-    bool braking{},passing{},contraflow{},yielding{};
-    float passEnd{},passCooldown{};
+    bool braking{},contraflow{},yielding{},keepLaneOnYield{};
+    float passEnd{},passCooldown{},bypassOffset{};
     float sinceBusContact=2.f;
     float chaseFlash{},chaseEventDelay{};
     bool patrol() const { return kind==VehicleKind::Patrol; }
@@ -62,13 +62,14 @@ struct Crossing {
     Point center,along;
     float halfWidth{},phase{};
     bool controlled{};
-    static constexpr float stopOffset=2.35f;
+    bool pedestrian=true;
+    float stopOffset=2.35f;
     bool red(float time) const;
     bool walk(float time) const;
 };
 struct PropMotion { Point displacement{},velocity{}; float yaw{}, tilt{}, angularSpeed{}; };
 bool movableProp(const Feature& feature);
-enum class StreetActivity { Walk, Talk, Phone, Carry, Smoke, Dance, Sit, Lean, Photo, Umbrella };
+enum class StreetActivity { Walk, Talk, Phone, Carry, Smoke, Dance, Sit, Lean, Photo, Umbrella, Breakdance };
 enum class WalkPhase { AlongPath, Approach, Cross, Leave };
 struct StreetPerson {
     Point position{},curb{},finish{},exit{},velocity{};
@@ -78,6 +79,7 @@ struct StreetPerson {
     WalkPhase phase{};
     StreetActivity activity{};
     bool dog{};
+    float idleTime{};
 };
 enum class Violation { None, Collision, Pedestrian, RedLight };
 struct TrafficNoise {
@@ -96,6 +98,8 @@ class World;
 class Traffic {
 public:
     enum class Police { None, EnRoute, Following, Checking };
+    static constexpr unsigned pursuitThreshold=3, loudspeakerThreshold=5, blockThreshold=6;
+    static constexpr unsigned closeBlockThreshold=10, chaseFireThreshold=11, helicopterThreshold=16;
     static constexpr unsigned patrolLimit=7;
     static constexpr float patrolWreckLifetime=18.f;
     Traffic(const Map& map,const Route& route);
@@ -106,11 +110,12 @@ public:
     Police police() const {return policeState;}
     unsigned activePatrols() const;
     static constexpr unsigned patrolsFor(unsigned violations) {
-        return violations<2?0:std::min(patrolLimit,violations-1);
+        return violations<pursuitThreshold?0:std::min(patrolLimit,violations-pursuitThreshold+1);
     }
     const std::optional<Point>& helicopter() const { return airSupport; }
     float eta() const {return responseTime;}
     std::span<const Crossing> crossings() const { return crosswalks; }
+    const Crossing* approachingSignal(const Trip& trip) const;
     std::span<const StreetPerson> people() const { return pedestrians; }
     bool onCarriageway(Point point) const;
     const PropMotion* propMotion(const Feature* feature) const;
@@ -147,9 +152,10 @@ private:
     void cite(Violation reason);
     void checkSignals(const Trip& trip,float dt);
     void updatePeople(const Trip& trip,float dt);
-    void spawnPedestrians(const Trip& trip);
+    void spawnPedestrians(const Trip& trip,int walkers,float nearDistance);
     bool clearFootpath(Point a,Point b) const;
     int roadKind(Point p,Point tangent) const;
+    bool bypassShoulder(Vehicle& car,const Trip& trip,Point center,Point forward,float& target);
     std::uint32_t pattern{};
     Crash recent{};
     float incidentCooldown{},crossingTimer{}, responseTime{},stopTime{};

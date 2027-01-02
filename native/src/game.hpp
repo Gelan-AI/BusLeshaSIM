@@ -56,6 +56,7 @@ struct Route {
 };
 inline constexpr float trolleyLane=1.8f, contactWireHeight=5.45f;
 struct ElectricService { Route path; bool tram{}; };
+struct MappedSignal { Point center,along; float halfWidth{},phase{},stopOffset{}; };
 struct Label { std::string name; Point point; };
 struct StreetSign {
     std::string name;
@@ -78,6 +79,8 @@ struct Map {
     std::vector<Route> routes;
     std::vector<Feature> rails, trolleyWires;
     std::vector<ElectricService> electricServices;
+    std::vector<MappedSignal> signals;
+    void loadSignals(std::span<const unsigned char> bytes);
     void loadElectric(std::span<const unsigned char> bytes);
     explicit Map(std::span<const unsigned char> bytes);
 };

@@ -334,7 +334,7 @@ class Game {
     float rainClock{};
     unsigned seenCrash=0;
     Traffic::Police previousPolice=Traffic::Police::None;
-    float viewDistance=1080;
+    float viewDistance=1530.f;
     float toastTime=0;
     std::string toast;
 public:
@@ -342,7 +342,6 @@ public:
         map(m),ui(assets),mapView(m),world(m,assets,compatibility,basic),audio(assets,noAudio) {
         if(software||world.basicGraphics()) {
             highGraphics=false;
-            viewDistance=650;
         }
         busPreview=LoadRenderTexture(720,300);
         SetTextureFilter(busPreview.texture,TEXTURE_FILTER_BILINEAR);
@@ -547,7 +546,7 @@ public:
                 say("Выписан штраф  "+std::to_string(traffic->lastFine())+" ₽");
             }
             patrolCall=std::max(0.f,patrolCall-dt);
-            if(notedViolations>=4&&traffic->police()==Traffic::Police::Following&&patrolCall<=0) {
+            if(notedViolations>=Traffic::loudspeakerThreshold&&traffic->police()==Traffic::Police::Following&&patrolCall<=0) {
                 std::array<TrafficNoise,32> sources{};
                 const auto count=traffic->audible(trip->position,sources);
                 if(std::any_of(sources.begin(),sources.begin()+count,[](const TrafficNoise& source){return source.siren>.30f;})) {
@@ -895,29 +894,13 @@ public:
             panel({535,79,530,43},{116,46,24,237},{218,115,74,255},8);
             ui.center("Пропущена остановка · "+trip->stop().name,800,88,18,white,true);
         }
-        if(!trip->elevated&&!trip->falling&&!trip->reverse) {
-            const Point heading{std::sin(trip->yaw),std::cos(trip->yaw)};
-            const auto nose=trip->position+heading*(trip->bus.cabLength()*.487f);
-            const Crossing* signal=nullptr;
-            float closest=77.f;
-            for(const auto& crossing:traffic->crossings()) {
-                const auto alignment=dot(crossing.along,heading);
-                if(!crossing.controlled||std::abs(alignment)<.77f)continue;
-                const auto relative=crossing.center-nose;
-                const float advance=dot(relative,heading);
-                if(advance<-.2f||advance>=closest||
-                   std::abs(dot(relative,rightOf(crossing.along)))>crossing.halfWidth+.35f)continue;
-                closest=advance;
-                signal=&crossing;
-            }
-            if(signal) {
-                const bool red=signal->red(trip->elapsed);
-                const Color color=red?Color{254,103,92,255}:Color{97,235,157,255};
-                const float top=trip->missed?130.f:80.f;
-                panel({681,top,238,38},alpha(back,238),color,7);
-                DrawCircle(700,int(top+19.f),5,color);
-                ui.center(red?"Красный свет":"Зелёный свет",805,top+9,17,color,true);
-            }
+        if(const auto* signal=traffic->approachingSignal(*trip)) {
+            const bool red=signal->red(trip->elapsed);
+            const Color color=red?Color{254,103,92,255}:Color{97,235,157,255};
+            const float top=trip->missed?130.f:80.f;
+            panel({681,top,238,38},alpha(back,238),color,7);
+            DrawCircle(700,int(top+19.f),5,color);
+            ui.center(red?"Красный свет":"Зелёный свет",805,top+9,17,color,true);
         }
         DrawLine(137,743,137,825,outline);
         ui.text("В салоне  "+std::to_string(trip->passengers)+" / "+std::to_string(trip->bus.capacity),151,747,17,white,true);
@@ -1094,6 +1077,7 @@ int main(int argc,char** argv) {
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
         Map map(resources.read("novokuznetsk.nkz"));
         map.loadElectric(resources.read("electric-lines.txt"));
+        map.loadSignals(resources.read("traffic-signals.txt"));
         stage="Графика и звук";
         Game game(map,resources,software,noAudio,compatibility,basic);
         SetTraceLogLevel(LOG_WARNING);

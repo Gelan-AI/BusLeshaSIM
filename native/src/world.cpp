@@ -1564,6 +1564,29 @@ struct World::Data {
             }
         }
     }
+    float carriagewaySeparation(const Feature& road,Point center,Point direction,
+                                const std::vector<const Feature*>& roads) const {
+        if(lanesPerDirection(road.kind)!=2)return 0.f;
+        const auto across=rightOf(direction);
+        float nearest=17.f;
+        for(const auto* other:roads) {
+            if(other==&road||other->detail!=road.detail||lanesPerDirection(other->kind)!=2)continue;
+            const auto area=other->bounds;
+            if(!Bounds{area.left-17.f,area.top-17.f,area.right+17.f,area.bottom+17.f}.contains(center))continue;
+            for(std::size_t edge=1;edge<other->points.size();++edge) {
+                const auto a=other->points[edge-1],delta=other->points[edge]-a;
+                const float span=length(delta);
+                if(span<6.f)continue;
+                const auto axis=delta*(1.f/span);
+                if(std::abs(dot(axis,direction))<.983f)continue;
+                const auto along=dot(center-a,axis);
+                if(along<.7f||along>span-.7f)continue;
+                const auto offset=std::abs(dot(a+axis*along-center,across));
+                if(offset>4.65f&&offset<nearest)nearest=offset;
+            }
+        }
+        return nearest<17.f?nearest:0.f;
+    }
     void groundPaint(Geometry& out,Bounds extent,const ChunkIndex& cell,const std::vector<const Feature*>& roads) const {
         for(const auto* road:roads) {
             if(road->detail||road->kind<3||road->kind>5)continue;
@@ -1588,7 +1611,9 @@ struct World::Data {
                            (other->points.size()<road->points.size()||
                             (other->points.size()==road->points.size()&&!std::less<const Feature*>{}(other,road))))continue;
                         const auto bounds=other->bounds;
-                        if(!Bounds{bounds.left-2.7f,bounds.top-2.7f,bounds.right+2.7f,bounds.bottom+2.7f}.contains(point))continue;
+                        const float tolerance=lanesPerDirection(road->kind)==2&&lanesPerDirection(other->kind)==2?
+                            4.65f:2.6f;
+                        if(!Bounds{bounds.left-tolerance,bounds.top-tolerance,bounds.right+tolerance,bounds.bottom+tolerance}.contains(point))continue;
                         for(std::size_t j=1;j<other->points.size();++j) {
                             const auto p=other->points[j-1],axis=other->points[j]-p;
                             const float span=length(axis);
@@ -1596,7 +1621,7 @@ struct World::Data {
                             const auto tangent=axis*(1.f/span);
                             const float seek=dot(point-p,tangent);
                             if(seek>=-.25f&&seek<=span+.25f&&std::abs(dot(tangent,direction))>.95f&&
-                               std::abs(dot(point-p,rightOf(tangent)))<2.6f)return true;
+                               std::abs(dot(point-p,rightOf(tangent)))<tolerance)return true;
                         }
                     }
                     return false;
@@ -1612,8 +1637,10 @@ struct World::Data {
                     const auto center=a+direction*((from+to)*.5f);
                     if(!Bounds{extent.left-14.f,extent.top-14.f,extent.right+14.f,extent.bottom+14.f}.contains(center)||
                        duplicate(center))continue;
-                    for(float side:{-edge,edge})stripe(from,to,side,edgePaint);
-                    const bool wide=lanesPerDirection(road->kind)==2;
+                    const float separation=carriagewaySeparation(*road,center,direction,roads);
+                    const float border=separation>0.f?std::min(edge,separation*.5f-.28f):edge;
+                    for(float side:{-border,border})stripe(from,to,side,edgePaint);
+                    const bool wide=lanesPerDirection(road->kind)==2&&separation==0.f;
                     if(wide)for(float side:{-.15f,.15f})stripe(from,to,side,edgePaint);
                     for(int line=0;line<(wide?2:1);++line){
                         const float offset=wide?laneWidth(road->kind)*(line?1.f:-1.f):0.f;
@@ -1771,7 +1798,7 @@ struct World::Data {
             }
         }
     }
-    void roadMesh(Batch& batch,const Feature& f,Bounds extent) const {
+    void roadMesh(Batch& batch,const Feature& f,Bounds extent,const std::vector<const Feature*>& roads) const {
         if(f.points.size()<2||!f.bounds.touches({extent.left-14,extent.top-14,extent.right+14,extent.bottom+14}))return;
         const int kind=std::clamp(int(f.kind),0,6);
         const float width=roadW[kind]*.5f;
@@ -1807,11 +1834,13 @@ struct World::Data {
                         horizontal(batch[RoadPaint],a0,b0,b1,tint,1.f);
                         horizontal(batch[RoadPaint],a0,b1,a1,tint,1.f);
                     };
+                    const float separation=carriagewaySeparation(f,center,direction,roads);
+                    const float border=separation>0.f?std::min(width-.46f,separation*.5f-.28f):width-.46f;
                     for(float side:{-1.f,1.f}) {
-                        stripe(b,limit,(width-.46f)*side,edgePaint);
+                        stripe(b,limit,border*side,edgePaint);
                         if(f.detail)roadStrip(batch[Concrete],a,c,.097f,.097f,(width+1.40f)*side,{150,154,158,255},floor+.105f,f,4);
                     }
-                    if(lanesPerDirection(kind)==2){
+                    if(lanesPerDirection(kind)==2&&separation==0.f){
                         for(float side:{-1.f,1.f}){
                             stripe(b,limit,side*.15f,edgePaint);
                             paintDashes(b,limit,pathAt,[&](float from,float to){stripe(from,to,laneWidth(kind)*side,lanePaint);});
@@ -2128,7 +2157,7 @@ struct World::Data {
             for(const auto* line:c.trolleyWires)electricInfrastructure(batch[Plain],*line,x,z,false);
             for(const auto* road:roads) {
                 if(road->detail) {
-                    roadMesh(batch,*road,b);
+                    roadMesh(batch,*road,b,roads);
                 } else if(road->kind>=4&&road->kind<6) {
                     for(std::size_t i=1;i<road->points.size();++i) {
                         const auto a=road->points[i-1],next=road->points[i];
@@ -2163,7 +2192,11 @@ struct World::Data {
                         const auto roadside=from+along*nextBank;
                         const float side=seed(roadside)%2?1.f:-1.f;
                         const auto across=rightOf(along)*side;
-                        const auto center=roadside+across*(roadW[road->kind]*.5f+1.72f);
+                        const auto sizeSeed=seed(roadside);
+                        const float halfLength=1.05f+random(sizeSeed+24)*4.15f;
+                        const float halfWidth=.49f+random(sizeSeed+37)*1.17f;
+                        const float bankHeight=.18f+random(sizeSeed+51)*1.27f;
+                        const auto center=roadside+across*(roadW[road->kind]*.5f+.72f+halfWidth*.8f);
                         if(tile(center.x)!=x||tile(center.z)!=z)continue;
                         if(std::any_of(result.drifts.begin(),result.drifts.end(),[&](const Snowbank& earlier) {
                             return length(center-earlier.center)<5.f;
@@ -2178,10 +2211,7 @@ struct World::Data {
                                 Bounds{box.left-10,box.top-10,box.right+10,box.bottom+10}.contains(center)&&
                                 distanceToRoad(center,*other)<roadW[other->kind]*.5f+1.20f;
                         }))continue;
-                        const auto key=seed(center);
-                        const Snowbank bank{center,along,1.85f+random(key+1)*2.1f,
-                                            .71f+random(key+2)*.46f,.43f+random(key)*.68f};
-                        result.drifts.push_back(bank);
+                        result.drifts.push_back({center,along,halfLength,halfWidth,bankHeight});
 
                     }
                     nextBank-=span;
@@ -2528,9 +2558,14 @@ struct World::Data {
             {163,131,62,255},{109,76,121,255},{164,167,174,255},{118,142,147,255},{146,84,108,255}};
         const bool seated=activity==StreetActivity::Sit;
         const bool dance=activity==StreetActivity::Dance;
+        const bool breaker=activity==StreetActivity::Breakdance;
+        const float routine=std::fmod(frameTime+float(unsigned(style)%29)*.41f,8.f);
+        const float floorMove=breaker?std::clamp(std::min(routine-1.6f,6.8f-routine)*2.f,0.f,1.f):0.f;
+        const float spin=breaker?std::clamp(routine-2.1f,0.f,4.2f)*5.5f:0.f;
+        const float freeze=breaker?std::clamp(std::min(routine-5.0f,6.25f-routine)*3.f,0.f,1.f):0.f;
         const bool leaning=activity==StreetActivity::Lean;
         const float beat=frameTime*(style%2==0?5.4f:7.3f)+style;
-        const float stride=dance?.66f*std::sin(beat):std::sin(step);
+        const float stride=(dance||breaker)?(.66f+floorMove*.28f)*std::sin(beat):std::sin(step);
         if(leaning)tilt-=.14f;
         const float scale=.93f+random(style+128)*.13f;
         const float floor=height(point)+.095f+lift-(seated?.46f:0.f)+(dance?.075f*std::abs(std::sin(beat)):0.f);
@@ -2538,7 +2573,9 @@ struct World::Data {
         groundShadow(point,floor,.74f,1.08f,yaw,.86f);
         finish(Plain);
         const float walkingLean=libraryShader?stride*.042f:0.f;
-        const auto rotation=MatrixMultiply(MatrixRotateX(tilt+walkingLean),MatrixRotateY(yaw+idle));
+        const auto bodyPose=MatrixMultiply(MatrixRotateX(tilt+walkingLean+floorMove*1.35f),
+                                           MatrixRotateZ(freeze*.73f));
+        const auto rotation=MatrixMultiply(bodyPose,MatrixRotateY(yaw+idle+spin));
         const auto translation=MatrixTranslate(point.x,floor+.018f*std::abs(stride),point.z);
         const auto transform=MatrixMultiply(MatrixMultiply(MatrixScale(scale,scale,scale),rotation),translation);
         const Vector2 gait{officer?-1.f:float(style%10+1),stride},rest{};
@@ -2559,7 +2596,7 @@ struct World::Data {
             const Color coat=outfits[(unsigned(style)/10)%std::size(outfits)];
             const auto clothing=[&](float y,Vector3 size,Color tint) {
                 const auto center=Vector3Transform({0.f,y,0},transform);
-                object(roundCube,Plain,center,Vector3Scale(size,scale),tint,yaw+idle,MatrixRotateX(tilt));
+                object(roundCube,Plain,center,Vector3Scale(size,scale),tint,yaw+idle+spin,bodyPose);
             };
             if(winter) {
                 clothing(1.235f,{.405f,.53f,.273f},coat);
@@ -2759,7 +2796,8 @@ struct World::Data {
         if(length(s.road-trip.position)<86.f) {
             const Point dancer=platform+r*1.52f-forward*3.25f;
             if((crowd%4==0||&s==&trip.route.stops.front())&&!traffic.onCarriageway(dancer)) {
-                pedestrian(dancer,yaw-.7f,int(crowd%1000),0.f,0.f,0.f,false,StreetActivity::Dance);
+                pedestrian(dancer,yaw-.7f,int(crowd%1000),0.f,0.f,0.f,false,
+                           crowd%8==0||&s==&trip.route.stops.front()?StreetActivity::Breakdance:StreetActivity::Dance);
                 const Point friendSpot=dancer-forward*1.3f+r*.22f;
                 if(crowd%2==0&&!traffic.onCarriageway(friendSpot))
                     pedestrian(friendSpot,yaw,int((crowd+93)%1000),0.f,0.f,0.f,false,
@@ -2836,7 +2874,7 @@ struct World::Data {
         const float yaw=std::atan2(crossing.along.x,crossing.along.z);
         const bool red=crossing.red(time),walk=crossing.walk(time);
         for(float side:{-1.f,1.f}) {
-            const auto pole=crossing.center+across*(crossing.halfWidth+.68f)*side+crossing.along*Crossing::stopOffset*side;
+            const auto pole=crossing.center+across*(crossing.halfWidth+.68f)*side+crossing.along*crossing.stopOffset*side;
             const float floor=height(pole);
             constexpr Color dark{42,48,50,255};
             block(v3(pole,floor+1.86f),{.10f,3.72f,.10f},{111,116,117,255},Plain,yaw);
@@ -2845,6 +2883,7 @@ struct World::Data {
             block(v3(face,floor+3.72f),{.19f,.17f,.035f},red?Color{252,49,35,255}:Color{82,38,33,255},Plain,yaw);
             block(v3(face,floor+3.48f),{.19f,.17f,.035f},{100,77,32,255},Plain,yaw);
             block(v3(face,floor+3.24f),{.19f,.17f,.035f},red?Color{36,69,51,255}:Color{62,248,134,255},Plain,yaw);
+            if(!crossing.pedestrian)continue;
             const auto pedestrianFace=pole+across*(-.12f*side);
             block(v3(pole,floor+2.25f),{.22f,.43f,.27f},dark,Plain,yaw);
             block(v3(pedestrianFace,floor+2.35f),{.033f,.13f,.16f},walk?Color{80,39,34,255}:Color{255,54,38,255},Plain,yaw);
@@ -3178,15 +3217,16 @@ void World::applySnowResistance(Trip& trip) {
                     data->brokenBanks.insert(key);
                     cell->second.snowDirty=true;
                     data->snowBursts.push_back({bank.center,forward*(trip.reverse?-1.f:1.f),data->frameTime,bank.height});
-                    impact=std::max(impact,bank.height);
+                    const float fullness=std::sqrt(bank.halfLength*bank.halfWidth);
+                    impact+=bank.height*fullness*(.53f+.47f*(1.f-std::sqrt(u*u+v*v)));
                     break;
                 }
             }
     };
     sample(trip.position,front,trip.bus.cabLength());
     if(trip.bus.articulated())sample(trip.trailerPosition(),rear,trip.bus.trailerLength());
-    trip.speed-=std::min(trip.speed*.09f,impact*.63f);
-    trip.shake=std::max(trip.shake,impact*std::min(.13f,trip.speed*.018f));
+    trip.speed*=1.f-std::min(.78f,1.f-std::exp(-impact*.30f));
+    trip.shake=std::max(trip.shake,std::min(.38f,impact*std::min(.16f,trip.speed*.025f)));
 }
 
 void World::followRoadHeight(Trip& trip,float dt) const {
@@ -3472,7 +3512,7 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
     for(const auto& crossing:traffic.crossings())
         if(length(crossing.center-p)<125.f)d.signal(crossing,trip.elapsed);
     for(const auto& person:traffic.people()) {
-        if(length(person.position-p)>153.f||!inView(person.position,5.f))continue;
+        if(length(person.position-p)>198.f||!inView(person.position,5.f))continue;
         d.pedestrian(person.position,person.yaw,int(person.style),person.step,0.f,
                       std::min(1.55f,person.down*6.f),false,person.activity);
         if(person.dog&&person.down<=0.f) {
