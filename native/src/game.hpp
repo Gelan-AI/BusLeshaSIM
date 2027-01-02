@@ -52,7 +52,10 @@ struct Route {
     float heading(float at, float smoothing = 5) const;
     float nearest(Point point, float near, float range) const;
     std::string street(float at) const;
+    Route reversed() const;
 };
+inline constexpr float trolleyLane=1.8f, contactWireHeight=5.45f;
+struct ElectricService { Route path; bool tram{}; };
 struct Label { std::string name; Point point; };
 struct StreetSign {
     std::string name;
@@ -73,6 +76,9 @@ struct Map {
     std::vector<Label> labels,cityStops;
     std::vector<StreetSign> signs;
     std::vector<Route> routes;
+    std::vector<Feature> rails, trolleyWires;
+    std::vector<ElectricService> electricServices;
+    void loadElectric(std::span<const unsigned char> bytes);
     explicit Map(std::span<const unsigned char> bytes);
 };
 enum class DayPhase { Day, Evening, Night };

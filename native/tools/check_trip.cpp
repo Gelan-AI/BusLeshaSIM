@@ -14,6 +14,21 @@ int main(int argc,char** argv) {
     assert(map.routes.size()==41&&buses.size()==26&&map.cityStops.size()>400);
     for (const char* number : {"2","8","18","24","23","25*","51*","59","66","67","82","91","345"})
         assert(std::any_of(map.routes.begin(),map.routes.end(),[number](const Route& route){return route.number==number;}));
+    for(const auto& route:map.routes) {
+        const auto back=route.reversed();
+        assert(back.start==route.end&&back.end==route.start);
+        assert(back.stops.front().name==route.stops.back().name);
+        assert(std::is_sorted(back.distances.begin(),back.distances.end()));
+        assert(std::is_sorted(back.stops.begin(),back.stops.end(),
+                              [](const Stop& a,const Stop& b){return a.at<b.at;}));
+        const float total=route.distances.back();
+        for(float fraction:{.13f,.29f,.61f,.88f})
+            assert(length(back.point(total*fraction)-route.point(total*(1.f-fraction)))<.03f);
+        Trip reverseTrip(back,buses[0]);
+        assert(reverseTrip.atStop()&&reverseTrip.stop().name==route.stops.back().name);
+        assert(reverseTrip.skipTo(int(back.stops.size())-1)&&reverseTrip.atStop());
+    }
+    std::cout<<"Both terminals, route geometry and stop order passed for all 41 routes\n";
     {
         Trip manual(map.routes.front(),buses[0]);
         const float initial=manual.yaw;

@@ -595,6 +595,16 @@ void box(Geometry& buffer,Vector3 b,Vector3 size,Color color) {
     buffer.quad(p011,p111,p110,p010,color);
     buffer.quad(p101,p001,p000,p100,color);
 }
+void metalSpan(Geometry& mesh,Vector3 start,Vector3 end,float half,Color color) {
+    const auto axis=Vector3Subtract(end,start);
+    const auto across=Vector3Scale(Vector3Normalize(Vector3CrossProduct(axis,{0,1,0})),half);
+    const Vector3 rise{0,half,0};
+    const auto a=Vector3Subtract(start,across),b=Vector3Add(start,across);
+    const auto c=Vector3Add(end,across),d=Vector3Subtract(end,across);
+    mesh.quad(a,b,c,d,color);
+    mesh.quad(a,d,Vector3Subtract(d,rise),Vector3Subtract(a,rise),color);
+    mesh.quad(b,c,Vector3Subtract(c,rise),Vector3Subtract(b,rise),color);
+}
 void ellipsoid(Geometry& buffer,Vector3 center,Vector3 radius,Color color,int slices=10,int rows=6) {
     auto point=[&](int a,int b){
         float th=2*pi*a/slices,lat=pi*(float(b)/rows-.5f);
@@ -1092,6 +1102,8 @@ struct ChunkIndex {
     std::vector<const Feature*> land,water,roads,buildings,props,baseLand,baseWater,baseRoads;
     std::vector<const Feature*> walkways,grounds,extraRoads;
     std::vector<const StreetSign*> signs;
+    std::vector<const Feature*> rails,trolleyWires;
+    std::vector<std::size_t> parking;
 };
 struct Snowbank { Point center,along; float halfLength,halfWidth,height; };
 std::int64_t snowbankKey(Point p) { return tileKey(int(std::lround(p.x*100.f)),int(std::lround(p.z*100.f))); }
@@ -1149,6 +1161,7 @@ struct World::Data {
     std::vector<std::array<Mesh,CarParts>> modelShapes;
     struct ParkingSpace { Point center; float yaw; int index; };
     std::vector<ParkingSpace> parking;
+    std::array<std::array<Mesh,3>,2> electricMeshes{};
     Texture2D stationName{},theatreName{};
     std::vector<StreetSign> houseSigns;
     std::unordered_map<std::string,Texture2D> stopSigns;
@@ -1304,7 +1317,12 @@ struct World::Data {
         const auto parkingBytes=root.read("parking-osm.txt");
         std::istringstream parkingRows(std::string(parkingBytes.begin(),parkingBytes.end()));
         ParkingSpace slot{};
-        while(parkingRows>>slot.center.x>>slot.center.z>>slot.yaw>>slot.index)parking.push_back(slot);
+        while(parkingRows>>slot.center.x>>slot.center.z>>slot.yaw>>slot.index) {
+            index[tileKey(tile(slot.center.x),tile(slot.center.z))].parking.push_back(parking.size());
+            parking.push_back(slot);
+        }
+        electricMeshes[0]=makeElectricMesh(false);
+        electricMeshes[1]=makeElectricMesh(true);
         for(std::size_t i=0;i<buses.size();i++) {
             const Bus& bus=buses[i];
             const std::array<float,2> fronts{bus.rearAxle,bus.rearAxle+bus.wheelbase};
@@ -1341,6 +1359,8 @@ struct World::Data {
         insert(map.walkways,&ChunkIndex::walkways);
         insert(map.grounds,&ChunkIndex::grounds);
         insert(map.extraRoads,&ChunkIndex::extraRoads);
+        insert(map.rails,&ChunkIndex::rails);
+        insert(map.trolleyWires,&ChunkIndex::trolleyWires);
         for(auto& [key,cell]:index)if(!cell.extraRoads.empty()) {
             if(cell.roads.empty())cell.roads=cell.baseRoads;
             cell.roads.insert(cell.roads.end(),cell.extraRoads.begin(),cell.extraRoads.end());
@@ -1369,6 +1389,7 @@ struct World::Data {
         UnloadMesh(roundCube);UnloadMesh(shadowPlane);UnloadTexture(contactShadow);UnloadTexture(smokeTexture);
         for(auto& car:carShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         for(auto& car:modelShapes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
+        for(auto& car:electricMeshes)for(auto& mesh:car)if(mesh.vertexCount)UnloadMesh(mesh);
         for(const auto& [name,sign]:stopSigns)UnloadTexture(sign);
         for(const auto& [name,sign]:placeSigns)UnloadTexture(sign);
         if(stationName.id)UnloadTexture(stationName);
@@ -2044,6 +2065,53 @@ struct World::Data {
         chunk.snowbanks=banks.upload();
         chunk.snowDirty=false;
     }
+    void electricInfrastructure(Geometry& mesh,const Feature& line,int x,int z,bool tram) const {
+        constexpr Color railSteel{126,127,128,255},wire{63,65,66,255},post{120,132,131,255};
+        float distance=0.f;
+        for(std::size_t edge=1;edge<line.points.size();++edge) {
+            const Point first=line.points[edge-1],last=line.points[edge];
+            const float size=length(last-first);
+            if(size<.04f)continue;
+            const auto direction=(last-first)*(1.f/size),across=rightOf(direction);
+            const auto miter=[&](Point point,std::size_t i,float offset) {
+                if(i==0||i+1==line.points.size())return point+across*offset;
+                const auto before=unit(point-line.points[i-1]),after=unit(line.points[i+1]-point);
+                return point+paintJoin(before,after)*offset;
+            };
+            for(float pos=0.f;pos<size;pos+=8.f) {
+                const float end=std::min(pos+8.f,size);
+                const auto mid=first+direction*((pos+end)*.5f);
+                if(tile(mid.x)!=x||tile(mid.z)!=z)continue;
+                const auto from=first+direction*pos,to=first+direction*end;
+                const auto span=[&](float offset,float lift,float thickness,Color tint) {
+                    const auto a=pos==0.f?miter(first,edge-1,offset):from+across*offset;
+                    const auto b=end==size?miter(last,edge,offset):to+across*offset;
+                    metalSpan(mesh,v3(a,drivingY(a)+lift),v3(b,drivingY(b)+lift),thickness,tint);
+                };
+                if(tram) {
+                    span(-.762f,.128f,.054f,railSteel);
+                    span(.762f,.128f,.054f,railSteel);
+                    span(0.f,contactWireHeight,.030f,wire);
+                } else for(int dir=0;dir<2;++dir) {
+                    if(!(line.kind&(1<<dir)))continue;
+                    const float lane=trolleyLane*(dir==0?1.f:-1.f);
+                    span(lane-.28f,contactWireHeight,.026f,wire);
+                    span(lane+.28f,contactWireHeight,.026f,wire);
+                }
+            }
+            const float spacing=tram?49.f:57.f;
+            for(float at=spacing*.45f+spacing*std::ceil((distance-spacing*.45f)/spacing);at<distance+size;at+=spacing) {
+                const auto center=first+direction*(at-distance);
+                if(tile(center.x)!=x||tile(center.z)!=z)continue;
+                const auto pole=center+across*(tram?3.8f:10.1f);
+                const float floor=drivingY(pole);
+                const auto anchor=v3(center-across*(tram?.95f:2.55f),drivingY(center)+contactWireHeight+.15f);
+                box(mesh,v3(pole,floor+3.f),{.13f,6.f,.13f},post);
+                metalSpan(mesh,v3(pole,floor+5.9f),anchor,.032f,post);
+            }
+            distance+=size;
+        }
+    }
     ChunkMesh build(int x,int z) const {
         const Bounds b{x*tileSize,z*tileSize,(x+1)*tileSize,(z+1)*tileSize};
         Batch batch;
@@ -2056,6 +2124,8 @@ struct World::Data {
             const auto& water=c.water.empty()?c.baseWater:c.water;
             const auto& roads=c.roads.empty()?c.baseRoads:c.roads;
             groundPaint(batch[RoadPaint],b,c,roads);
+            for(const auto* line:c.rails)electricInfrastructure(batch[Plain],*line,x,z,true);
+            for(const auto* line:c.trolleyWires)electricInfrastructure(batch[Plain],*line,x,z,false);
             for(const auto* road:roads) {
                 if(road->detail) {
                     roadMesh(batch,*road,b);
@@ -2190,9 +2260,10 @@ struct World::Data {
             if(d>range+tileSize*.43f||(d>tileSize*1.55f&&dot(v,forward)<-tileSize*1.35f)||chunks.contains(tileKey(nx,nz)))continue;
             requests.push_back({nx,nz,d-dot(v,forward)*.36f});
         }
-        std::sort(requests.begin(),requests.end(),[](auto a,auto b){return a.priority<b.priority;});
-        const std::size_t budget=entryWarmup?4:1;
-        for(std::size_t i=0;i<std::min(budget,requests.size());i++) {
+        const auto budget=std::min<std::size_t>(entryWarmup?4:1,requests.size());
+        std::partial_sort(requests.begin(),requests.begin()+budget,requests.end(),
+                          [](auto a,auto b){return a.priority<b.priority;});
+        for(std::size_t i=0;i<budget;++i) {
             const auto req=requests[i];
             chunks.emplace(tileKey(req.x,req.z),build(req.x,req.z));
         }
@@ -2507,6 +2578,12 @@ struct World::Data {
                 accessory({.18f,1.23f,.25f},{.074f,.13f,.018f},{61,94,121,255});
             } else if(activity==StreetActivity::Smoke) {
                 accessory({.105f,1.58f,.113f},{.06f,.012f,.018f},{204,201,187,255});
+            } else if(activity==StreetActivity::Photo) {
+                accessory({.09f,1.51f,.28f},{.16f,.083f,.073f},{42,44,46,255});
+            } else if(activity==StreetActivity::Umbrella) {
+                accessory({.25f,1.57f,.17f},{.022f,.69f,.022f},{55,54,59,255});
+                object(roundCube,Plain,Vector3Transform({.25f,1.95f,.17f},transform),
+                       {.68f,.13f,.64f},coat,yaw+idle);
             } else if(activity==StreetActivity::Talk) {
                 accessory({.30f,1.14f+.065f*std::sin(beat),.13f},{.095f,.125f,.096f},{189,145,111,255});
             }
@@ -2524,43 +2601,97 @@ struct World::Data {
             block(place(x,.17f,z+std::sin(step*1.7f)*std::copysign(.075f,x*z)),{.058f,.30f,.065f},fur,Plain,yaw);
         object(cube,Plain,place(0,.49f,-.35f),{.05f,.06f,.25f},fur,yaw+std::sin(step)*.45f,MatrixRotateX(.56f));
     }
-    void parkedTraffic(Point player) {
-        for(const auto& slot:parking) {
-            if(length(slot.center-player)>168.f)continue;
-            const auto signature=seed(slot.center);
-            if(slot.index!=0&&signature%5==1)continue;
-            const float clock=std::fmod(frameTime+signature%120,126.f);
-            const Point heading{std::sin(slot.yaw),std::cos(slot.yaw)};
-            const auto aisle=slot.center-heading*5.2f;
-            Vehicle car;
-            car.model=int(signature%26);
-            car.kind=trafficModels()[std::size_t(car.model)].kind;
-            car.paint=shift(Color{128,153,158,255},.76f+random(signature)*.57f);
-            if(signature%4==0)car.paint={134,77,65,255};
-            car.yaw=slot.yaw;
-            car.position=slot.center;
-            if(slot.index==0) {
-                if(clock>=53.f&&clock<59.f) {
-                    const float u=std::clamp((clock-53.f)/6.f,0.f,1.f);
-                    car.position=slot.center+(aisle-slot.center)*(u*u*(3.f-2.f*u));
-                    car.braking=u>.65f;
-                } else if(clock>=59.f&&clock<63.f) {
-                    car.position=aisle;
-                } else if(clock>=63.f&&clock<69.f) {
-                    const float u=std::clamp((clock-63.f)/6.f,0.f,1.f);
-                    car.position=aisle+(slot.center-aisle)*(u*u*(3.f-2.f*u));
-                    car.braking=u>.65f;
-                }
-                if((clock>48.f&&clock<53.f)||(clock>69.f&&clock<74.f)) {
-                    const bool leaving=clock>69.f;
-                    const float time=leaving?clock-69.f:53.f-clock;
-                    const auto beside=slot.center+rightOf(heading)*1.1f;
-                    const auto path=heading*(-time*.89f);
-                    pedestrian(beside+path,slot.yaw+(leaving?pi:0.f),int(signature%1000),time*5.f);
-                }
+    static std::array<Mesh,3> makeElectricMesh(bool tram) {
+        std::array<Geometry,3> model;
+        const float half=tram?7.55f:5.95f,w=tram?1.26f:1.28f;
+        const Color paint=tram?Color{153,51,46,255}:Color{61,107,153,255};
+        constexpr Color cream{213,211,198,255},rim{36,45,49,255},glass{92,126,150,255};
+        box(model[0],{0,1.79f,0},{w*1.98f,2.52f,half*1.99f},cream);
+        box(model[0],{0,.92f,0},{w*2.02f,.71f,half*1.98f},paint);
+        box(model[0],{0,3.06f,0},{w*1.8f,.21f,half*1.88f},cream);
+        for(float x:{-w,w}) {
+            for(int i=0;i<7;++i) {
+                const float z=(i-3)*half*.265f;
+                const bool doors=x==w&&(i==1||i==4||i==6);
+                box(model[0],{x,doors?1.67f:2.07f,z},{.036f,doors?1.82f:.77f,half*(doors?.19f:.21f)},rim);
+                box(model[1],{x*1.017f,2.11f,z},{.025f,.61f,half*(doors?.16f:.18f)},glass);
             }
-            vehicle(car,false,length(car.position-player)<85.f);
+            for(float z:{-half*.62f,half*.62f}) {
+                const auto color=tram?Color{86,84,86,255}:Color{28,30,31,255};
+                ellipsoid(model[0],{x*.8f,.36f,z},{.165f,.355f,.355f},color,8,6);
+                if(tram)ellipsoid(model[0],{x*.8f,.36f,z-.72f},{.15f,.345f,.345f},color,8,6);
+            }
         }
+        for(float sign:{-1.f,1.f}) {
+            box(model[1],{0,2.15f,half*sign},{w*1.6f,.87f,.035f},glass);
+            box(model[0],{0,2.69f,half*sign},{.86f,.22f,.054f},rim);
+            for(float x:{-.77f,.77f})
+                box(model[2],{x,1.04f,(half+.035f)*sign},{.23f,.16f,.076f},
+                    sign>0.f?Color{244,227,180,255}:Color{193,54,46,255});
+        }
+        const float wire=contactWireHeight-(tram?.12f:0.f);
+        if(tram) {
+            metalSpan(model[0],{0,3.14f,-1.7f},{0,4.35f,.48f},.036f,rim);
+            metalSpan(model[0],{0,4.35f,.48f},{0,wire,-.89f},.036f,rim);
+            metalSpan(model[0],{-.74f,wire,-.89f},{.74f,wire,-.89f},.036f,rim);
+        } else for(float x:{-.28f,.28f})
+            metalSpan(model[0],{x,3.16f,.14f},{x,wire,-4.65f},.036f,rim);
+        return {model[0].upload(),model[1].upload(),model[2].upload()};
+    }
+    void electricVehicle(const ElectricVehicle& car,bool close) {
+        const auto& body=car.body;
+        const bool tram=car.tram();
+        const float floor=drivingY(body.position)+(tram?.12f:0.f);
+        if(close)groundShadow(body.position,floor,body.halfWidth*2.7f,body.halfLength*2.13f,body.yaw,.9f);
+        const auto origin=v3(body.position,floor);
+        const auto& [shell,windows,lamps]=electricMeshes[tram];
+        object(shell,Plain,origin,{1,1,1},WHITE,body.yaw);
+        object(windows,Glass,origin,{1,1,1},WHITE,body.yaw);
+        object(lamps,phase==DayPhase::Day?Plain:Luminous,origin,{1,1,1},WHITE,body.yaw);
+    }
+    void parkedTraffic(Point player) {
+        for(int x=tile(player.x-168.f);x<=tile(player.x+168.f);++x)
+            for(int z=tile(player.z-168.f);z<=tile(player.z+168.f);++z) {
+                const auto cell=index.find(tileKey(x,z));
+                if(cell==index.end())continue;
+                for(const auto slot:cell->second.parking)parkedVehicle(parking[slot],player);
+            }
+    }
+    void parkedVehicle(const ParkingSpace& slot,Point player) {
+        if(length(slot.center-player)>168.f)return;
+        const auto signature=seed(slot.center);
+        if(slot.index!=0&&signature%5==1)return;
+        const float clock=std::fmod(frameTime+signature%120,126.f);
+        const Point heading{std::sin(slot.yaw),std::cos(slot.yaw)};
+        const auto aisle=slot.center-heading*5.2f;
+        Vehicle car;
+        car.model=int(signature%26);
+        car.kind=trafficModels()[std::size_t(car.model)].kind;
+        car.paint=shift(Color{128,153,158,255},.76f+random(signature)*.57f);
+        if(signature%4==0)car.paint={134,77,65,255};
+        car.yaw=slot.yaw;
+        car.position=slot.center;
+        if(slot.index==0) {
+            if(clock>=53.f&&clock<59.f) {
+                const float u=std::clamp((clock-53.f)/6.f,0.f,1.f);
+                car.position=slot.center+(aisle-slot.center)*(u*u*(3.f-2.f*u));
+                car.braking=u>.65f;
+            } else if(clock>=59.f&&clock<63.f) {
+                car.position=aisle;
+            } else if(clock>=63.f&&clock<69.f) {
+                const float u=std::clamp((clock-63.f)/6.f,0.f,1.f);
+                car.position=aisle+(slot.center-aisle)*(u*u*(3.f-2.f*u));
+                car.braking=u>.65f;
+            }
+            if((clock>48.f&&clock<53.f)||(clock>69.f&&clock<74.f)) {
+                const bool leaving=clock>69.f;
+                const float time=leaving?clock-69.f:53.f-clock;
+                const auto beside=slot.center+rightOf(heading)*1.1f;
+                const auto path=heading*(-time*.89f);
+                pedestrian(beside+path,slot.yaw+(leaving?pi:0.f),int(signature%1000),time*5.f);
+            }
+        }
+        vehicle(car,false,length(car.position-player)<85.f);
     }
     void policeOfficer(const PoliceOfficer& officer) {
         constexpr int style=2;
@@ -2624,6 +2755,21 @@ struct World::Data {
         surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=stopSign(s,font);
         object(signBoard,Plain,p(-.82f,2.71f,0),{3.9f,.61f,1},WHITE,yaw+pi*.5f);
         surface[Plain].maps[MATERIAL_MAP_DIFFUSE].texture=original;
+        const auto crowd=seed(s.road);
+        if(length(s.road-trip.position)<86.f) {
+            const Point dancer=platform+r*1.52f-forward*3.25f;
+            if((crowd%4==0||&s==&trip.route.stops.front())&&!traffic.onCarriageway(dancer)) {
+                pedestrian(dancer,yaw-.7f,int(crowd%1000),0.f,0.f,0.f,false,StreetActivity::Dance);
+                const Point friendSpot=dancer-forward*1.3f+r*.22f;
+                if(crowd%2==0&&!traffic.onCarriageway(friendSpot))
+                    pedestrian(friendSpot,yaw,int((crowd+93)%1000),0.f,0.f,0.f,false,
+                               crowd%8==0?StreetActivity::Dance:StreetActivity::Photo);
+            }
+            const Point visitor=platform+r*1.43f+forward*3.2f;
+            if(crowd%3==0&&!traffic.onCarriageway(visitor))
+                pedestrian(visitor,yaw+.9f,int((crowd+31)%1000),0.f,0.f,0.f,false,
+                           crowd%2==0?StreetActivity::Talk:StreetActivity::Phone);
+        }
         if(&s!=&trip.stop()||length(s.road-trip.position)>=105.f)return;
         if(!trip.exchanging&&!trip.ready) {
             if(trip.queued()>2)pedestrian(platform+r*.61f-forward*.74f,yaw-pi*.5f,
@@ -3200,7 +3346,8 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
             const auto consider=[&](Vector4 light,float bias) {
                 const Point offset{light.x-center.x,light.z-center.z};
                 const Point edge{std::max(0.f,std::abs(offset.x)-halfSize),std::max(0.f,std::abs(offset.z)-halfSize)};
-                if(length(edge)<26.f)nearby.push_back({length(edge)*3.f+length(offset)*.12f+bias,light});
+                const float edgeDistance=length(edge);
+                if(edgeDistance<26.f)nearby.push_back({edgeDistance*3.f+length(offset)*.12f+bias,light});
             };
             for(int x=tile(center.x-reach);x<=tile(center.x+reach);++x)
                 for(int z=tile(center.z-reach);z<=tile(center.z+reach);++z) {
@@ -3315,6 +3462,9 @@ void World::draw(const Trip& trip,const Traffic& traffic,float dt,float viewDist
         d.vehicle(car,officer&&car.audioId==traffic.inspectionCar()&&length(officer->position-car.position)<2.05f,
                   range<118.f||car.patrol());
     }
+    for(const auto& electric:traffic.electric())
+        if(electric.inService&&length(electric.body.position-p)<250.f&&inView(electric.body.position,15.f))
+            d.electricVehicle(electric,length(electric.body.position-p)<100.f);
     if(officer)d.policeOfficer(*officer);
     d.landmarkNames(p,signFont);
     d.streetSigns(p,signFont);

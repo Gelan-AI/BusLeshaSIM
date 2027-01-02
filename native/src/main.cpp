@@ -113,7 +113,8 @@ struct UI {
     bool button(Rectangle r,std::string label,bool primary=false, bool enabled=true) const {
         const auto color=enabled?(primary?(over(r)?Color{229,252,159,255}:lime):(over(r)?Color{45,56,62,255}:surface)):Color{32,39,43,255};
         panel(r,color,primary?color:outline,9);
-        center(label,r.x+r.width*.5f,r.y+(r.height-20)*.5f,20,enabled?(primary?ink:white):quiet,true);
+        const float labelSize=std::min(20.f,20.f*(r.width-12.f)/std::max(1.f,width(label,20.f,true)));
+        center(label,r.x+r.width*.5f,r.y+(r.height-labelSize)*.5f,labelSize,enabled?(primary?ink:white):quiet,true);
         return enabled&&over(r)&&hit;
     }
     void key(std::string s,float x,float y,float width=27)const{
@@ -138,15 +139,15 @@ struct TopMap {
     Point target{};
     Point dragPoint{},dragMap{};
     bool dragging=false,dirty=true;
-    int selected=-1;
+    const Route* activeRoute=nullptr;
     TopMap(const Map& content):map(content) {
         texture=LoadRenderTexture(int(mapRect.width*1.2f),int(mapRect.height*1.2f));
         SetTextureFilter(texture.texture,TEXTURE_FILTER_BILINEAR);
     }
     ~TopMap(){UnloadRenderTexture(texture);}
-    void fit(int route) {
-        selected=route;
-        const auto b=map.routes[route].bounds;
+    void fit(const Route& route) {
+        activeRoute=&route;
+        const auto b=route.bounds;
         target={(b.left+b.right)/2,(b.top+b.bottom)/2};
         zoom=std::min({(mapRect.width*.79f)/(b.right-b.left),(mapRect.height*.72f)/(b.bottom-b.top),.16f});
         dirty=true;
@@ -287,11 +288,11 @@ struct TopMap {
         }
     }
     void update(const UI& ui) {
-        if(!dirty||selected<0)return;
+        if(!dirty||!activeRoute)return;
         BeginTextureMode(texture);
         ClearBackground(back);
         BeginMode2D({{},{},0.f,1.2f});
-        drawLayer(ui,{0,0,mapRect.width,mapRect.height},target,zoom,map.routes[selected],true);
+        drawLayer(ui,{0,0,mapRect.width,mapRect.height},target,zoom,*activeRoute,true);
         EndMode2D();
         EndTextureMode();
         dirty=false;
@@ -315,6 +316,8 @@ class Game {
     int skyView=-1,skyRain=-1,skyMode=-1;
     RenderTexture2D minimap{};
     Screen screen=Screen::Dispatch, prior=Screen::Dispatch;
+    Route reverseRoute;
+    bool reverseStart=false;
     std::unique_ptr<Trip> trip;
     std::unique_ptr<Traffic> traffic;
     int selected=0,model=0,scroll=0,routeScroll=0;
@@ -363,7 +366,7 @@ public:
         SetTextureFilter(minimap.texture,TEXTURE_FILTER_BILINEAR);
         const auto initial=std::find_if(map.routes.begin(),map.routes.end(),[](const Route& route){return route.number=="5";});
         selected=initial==map.routes.end()?0:int(initial-map.routes.begin());
-        mapView.fit(selected);
+        mapView.fit(dispatchRoute());
     }
     ~Game(){
         UnloadRenderTexture(busPreview);
@@ -372,9 +375,16 @@ public:
         if(skyView>=0)UnloadShader(skyShader);
         UnloadRenderTexture(minimap);
     }
+    const Route& dispatchRoute() const { return reverseStart?reverseRoute:map.routes[selected]; }
+    void startDirection(bool reverse) {
+        reverseStart=reverse;
+        if(reverse)reverseRoute=map.routes[selected].reversed();
+        scroll=0;
+        mapView.fit(dispatchRoute());
+    }
     void say(std::string message) {toast=std::move(message);toastTime=2.6f;}
     void go() {
-        trip=std::make_unique<Trip>(map.routes[selected],buses[model]);screen=Screen::Trip;
+        trip=std::make_unique<Trip>(dispatchRoute(),buses[model]);screen=Screen::Trip;
         trip->headlights=phase==DayPhase::Night;
         mouseLook=true;
         traffic=std::make_unique<Traffic>(map,trip->route);
@@ -389,10 +399,10 @@ public:
     }
     void select(int route) {
         selected=(route+int(map.routes.size()))%int(map.routes.size());
-        scroll=0;mapView.fit(selected);
+        startDirection(reverseStart);
     }
     void switchBus(int amount){const int count=int(buses.size());model=(model+count+amount)%count;}
-    void returnMenu(){audio.reset();traffic.reset();trip.reset();mouseLook=false;screen=Screen::Dispatch;mapView.fit(selected);}
+    void returnMenu(){audio.reset();traffic.reset();trip.reset();mouseLook=false;screen=Screen::Dispatch;mapView.fit(dispatchRoute());}
     void operateDoors() {
         const bool wasOpen=trip->doors;
         std::array<Point,12> queue{},exits{};
@@ -441,7 +451,7 @@ public:
         }
         if(screen==Screen::Trip&&pressed(KEY_N)){
             scroll=std::min(trip->index,std::max(0,int(trip->route.stops.size())-13));
-            mapView.fit(selected);
+            mapView.fit(dispatchRoute());
             screen=Screen::RouteMap;
             return;
         }
@@ -754,7 +764,7 @@ public:
         if(ui.button({1501,239,42,37},"+")&&screen==Screen::Dispatch)mapView.factor(1.38f);
         if(ui.button({1501,281,42,37},"-")&&screen==Screen::Dispatch)mapView.factor(1/1.38f);
         const Rectangle fit{1501,334,42,37};
-        if(ui.button(fit,"")&&screen==Screen::Dispatch)mapView.fit(selected);
+        if(ui.button(fit,"")&&screen==Screen::Dispatch)mapView.fit(dispatchRoute());
         DrawCircleLines(1522,352,8,muted);DrawCircle(1522,352,2,lime);
         panel({458,746,90,23},alpha(back,235),outline,5);
         float scale=mapView.zoom<.07f?1000:mapView.zoom<.2f?500:100;
@@ -762,14 +772,14 @@ public:
         ui.text("© OpenStreetMap",1418,750,13,white);
 
         if(stopList&&screen==Screen::Dispatch)showStops();
-        DrawLineEx({464,805},{486,805},3,lime);
-        ui.text("Маршрут",493,794,15,muted);
-        DrawCircle(589,805,3.8f,white);
-        ui.text("Остановка",600,794,15,muted);
-        DrawCircle(706,805,6,lime);DrawCircle(706,805,3,back);
-        ui.text("Конечная",719,794,15,muted);
         const auto& r=map.routes[selected];
-        ui.text(meters(r.distances.back())+"    ·    "+stops(int(r.stops.size())),1298,794,16,white,true);
+        ui.text("Начало рейса",461,793,15,muted,true);
+        const bool loop=r.start==r.end;
+        if(ui.button({578,785,375,37},loop?r.start+" · туда":r.start,!reverseStart)&&screen==Screen::Dispatch&&reverseStart)
+            startDirection(false);
+        if(ui.button({963,785,375,37},loop?r.end+" · обратно":r.end,reverseStart)&&screen==Screen::Dispatch&&!reverseStart)
+            startDirection(true);
+        ui.text(meters(r.distances.back())+"  ·  "+stops(int(r.stops.size())),1350,796,14,white,true);
         DrawLine(43,856,1557,856,outline);
         ui.text("НОВОКУЗНЕЦК, РОССИЯ",44,870,12,quiet,true);
         ui.text("Дороги © OpenStreetMap  ·  Остановки WikiRoutes  ·  Высоты Mapzen / NASA SRTM",987,870,12,quiet);
@@ -817,7 +827,7 @@ public:
         Rectangle r{1104,190,384,576};
         panel(r,{26,34,41,254},{77,96,102,255},9);
         ui.text("Остановки маршрута № "+map.routes[selected].number,1120,204,20,white,true);
-        auto& entries=map.routes[selected].stops;
+        const auto& entries=(travel?trip->route:dispatchRoute()).stops;
         if(ui.over(r))scroll=std::clamp(scroll-int(GetMouseWheelMove()),0,std::max(0,int(entries.size())-13));
         for(int i=0;i<13&&scroll+i<int(entries.size());i++){
             auto& stop=entries[scroll+i];
@@ -1082,7 +1092,8 @@ int main(int argc,char** argv) {
         const auto iconBytes=resources.read("nkz.png");
         auto icon=LoadImageFromMemory(".png",iconBytes.data(),int(iconBytes.size()));
         if(IsImageValid(icon)){SetWindowIcon(icon);UnloadImage(icon);}
-        const Map map(resources.read("novokuznetsk.nkz"));
+        Map map(resources.read("novokuznetsk.nkz"));
+        map.loadElectric(resources.read("electric-lines.txt"));
         stage="Графика и звук";
         Game game(map,resources,software,noAudio,compatibility,basic);
         SetTraceLogLevel(LOG_WARNING);

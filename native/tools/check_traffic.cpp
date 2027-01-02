@@ -130,6 +130,67 @@ int main(int argc,char** argv) {
         assert(wreck.latestCrash().id==1&&hitting.damage>0.f&&wreck.violations()==0);
         std::cout<<"Two lanes in both directions, emergency braking and wrecks without citations passed\n";
     }
+    {
+        checkpoint.props.clear();
+        const auto passes=[&](VehicleKind kind,bool occupied) {
+            Traffic test(checkpoint,straight);
+            Trip observer(straight,buses[0]);
+            observer.position={40,-140};
+            observer.progress=200.f;
+            const auto ambient=test.all();
+            for(std::size_t i=0;i<ambient.size();++i) {
+                auto& car=const_cast<Vehicle&>(ambient[i]);
+                car.progress=580.f+float(i)*7.f;
+                car.position={(i%2==0?-1.f:1.f)*2.325f,car.progress-340.f};
+                car.speed=car.wanted=0.f;
+                car.detached=i>3;
+                car.model=-1;
+                car.kind=VehicleKind::Sedan;
+            }
+            auto& first=const_cast<Vehicle&>(ambient[0]);
+            first.kind=kind;first.audioId=5;first.progress=200.f;first.position={-2.325f,-140.f};
+            first.speed=4.f;first.wanted=22.f;
+            auto& lead=const_cast<Vehicle&>(ambient[2]);
+            lead.progress=221.f;lead.position={-2.325f,-119.f};
+            auto& queue=const_cast<Vehicle&>(ambient[1]);
+            queue.direction=1;queue.yaw=0.f;queue.laneOffset=2.325f;
+            queue.progress=237.f;queue.position={-2.325f,-103.f};
+            auto& opposing=const_cast<Vehicle&>(ambient[3]);
+            if(occupied){opposing.progress=294.f;opposing.position={2.325f,-46.f};}
+            bool usedOncoming=false,yielded=false;
+            float lastProgress=0.f;
+            for(int frame=0;frame<460;++frame) {
+                test.update(observer,.02f);
+                const auto cars=test.all();
+                const auto driver=std::find_if(cars.begin(),cars.end(),[&](const Vehicle& car){return car.kind==kind&&car.audioId==5;});
+                assert(driver!=cars.end());
+                usedOncoming=usedOncoming||driver->position.x>1.f;
+                yielded=yielded||std::any_of(cars.begin(),cars.end(),[](const Vehicle& car){return car.yielding;});
+                lastProgress=driver->progress;
+            }
+            assert(usedOncoming!=occupied);
+            if(!occupied)assert(lastProgress>260.f);
+            if(kind==VehicleKind::Ambulance||kind==VehicleKind::FireEngine)assert(yielded);
+        };
+        passes(VehicleKind::Ambulance,false);
+        passes(VehicleKind::FireEngine,true);
+        passes(VehicleKind::Sedan,false);
+        passes(VehicleKind::Sedan,true);
+        const auto payload=resources.read("electric-lines.txt");
+        assert(!payload.empty());
+        checkpoint.loadElectric(payload);
+        assert(checkpoint.rails.size()>=180&&checkpoint.trolleyWires.size()>=250);
+        Traffic electric(checkpoint,straight);
+        assert(std::any_of(electric.electric().begin(),electric.electric().end(),[](const auto& car){return car.tram();}));
+        assert(std::any_of(electric.electric().begin(),electric.electric().end(),[](const auto& car){return !car.tram();}));
+        const auto start=*(electric.electric().begin());
+        Trip observer(straight,buses[0]);
+        electric.update(observer,.04f);
+        assert(electric.electric().front().progress>start.progress);
+        checkpoint.props={{3,0,0,{{0,100}},{0,100,0,100}}};
+        checkpoint.electricServices.clear();
+        std::cout<<"Emergency yielding, clear-lane overtaking and electric transport passed\n";
+    }
     Traffic patrol(checkpoint,straight);
     Trip driver(straight,buses[0]);
     assert(patrol.crossings().size()==1&&patrol.crossings().front().controlled);

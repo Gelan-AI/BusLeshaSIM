@@ -26,12 +26,13 @@ struct Vehicle {
     std::array<float,4> dents{};
     bool detached{};
     unsigned audioId{};
-    int direction{1};
+    int direction{1},roadClass{2};
     const Feature* road{};
     float roadStart{}, roadLength{};
     float departure{};
     Point departureTarget{};
-    bool braking{},passing{};
+    bool braking{},passing{},contraflow{},yielding{};
+    float passEnd{},passCooldown{};
     float sinceBusContact=2.f;
     float chaseFlash{},chaseEventDelay{};
     bool patrol() const { return kind==VehicleKind::Patrol; }
@@ -39,6 +40,13 @@ struct Vehicle {
 };
 const VehicleSpec& vehicleSpec(const Vehicle& car);
 struct Body { Point position; float yaw, halfWidth, halfLength; };
+struct ElectricVehicle {
+    const ElectricService* service{};
+    Body body{};
+    float progress{},speed{},layover{};
+    bool inService=true;
+    bool tram() const { return service->tram; }
+};
 struct Contact { Point normal; float overlap{}; Point point{}; };
 Contact overlap(Body a,Body b);
 void vehicleImpact(Vehicle& car,Point impulse,Point point);
@@ -60,7 +68,7 @@ struct Crossing {
 };
 struct PropMotion { Point displacement{},velocity{}; float yaw{}, tilt{}, angularSpeed{}; };
 bool movableProp(const Feature& feature);
-enum class StreetActivity { Walk, Talk, Phone, Carry, Smoke, Dance, Sit, Lean };
+enum class StreetActivity { Walk, Talk, Phone, Carry, Smoke, Dance, Sit, Lean, Photo, Umbrella };
 enum class WalkPhase { AlongPath, Approach, Cross, Leave };
 struct StreetPerson {
     Point position{},curb{},finish{},exit{},velocity{};
@@ -94,6 +102,7 @@ public:
     void relocate(const Trip& trip);
     void update(Trip& trip,float dt,const World* world=nullptr);
     std::span<const Vehicle> all() const { return vehicles; }
+    std::span<const ElectricVehicle> electric() const { return electricVehicles; }
     Police police() const {return policeState;}
     unsigned activePatrols() const;
     static constexpr unsigned patrolsFor(unsigned violations) {
@@ -118,6 +127,8 @@ private:
     const Map& map_;
     const Route& route_;
     std::vector<Vehicle> vehicles;
+    std::vector<ElectricVehicle> electricVehicles;
+    void updateElectric(const Trip& trip,float dt);
     std::unordered_map<std::uint64_t,std::vector<const Feature*>> staticCells;
     struct WalkSpan { Point a,b; float halfWidth{}; int kind{}; bool elevated{}; };
     struct StreetCell { std::vector<WalkSpan> roads, paths; };

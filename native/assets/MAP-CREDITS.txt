@@ -1,6 +1,6 @@
 NKZ Transit map and visual assets
 
-Roads, buildings, land use, water, walking paths and mapped street furniture
+Roads, buildings, land use, water, walking paths, street furniture, tram tracks and trolleybus route geometry
 © OpenStreetMap contributors
 Open Database License 1.0, https://www.openstreetmap.org/copyright
 The surveyed extracts and their bounding boxes are listed in native/data/osm-survey.tsv.

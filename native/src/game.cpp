@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include <stdexcept>
+#include <sstream>
 
 float length(Point v) { return std::hypot(v.x,v.z); }
 float dot(Point a,Point b) { return a.x*b.x+a.z*b.z; }
@@ -118,6 +119,37 @@ float Terrain::at(Point p) const {
     const auto offset=iz*width+ix;
     return std::lerp(std::lerp(samples[offset],samples[offset+1],fx-ix),std::lerp(samples[offset+width],samples[offset+width+1],fx-ix),fz-iz)*.25f;
 }
+void Map::loadElectric(std::span<const unsigned char> bytes) {
+    std::istringstream input(std::string(bytes.begin(),bytes.end()));
+    char type{};
+    int directions{},count{};
+    while(input>>type>>directions>>count) {
+        if(count<2||count>100000)throw std::runtime_error("Invalid electric transit data");
+        std::vector<Point> points;
+        points.reserve(count);
+        for(int i=0;i<count;++i) {
+            Point point;
+            if(!(input>>point.x>>point.z)||!std::isfinite(point.x)||!std::isfinite(point.z))
+                throw std::runtime_error("Incomplete electric transit coordinates");
+            if(points.empty()||length(point-points.back())>.03f)points.push_back(point);
+        }
+        if(points.size()<2)continue;
+        const auto area=bounds(points);
+        if(type=='R'||type=='W') {
+            auto& infrastructure=type=='R'?rails:trolleyWires;
+            infrastructure.push_back({std::uint8_t(directions),0,0.f,std::move(points),area});
+        } else if(type=='T'||type=='B') {
+            Route path;
+            path.bounds=area;
+            path.shape=std::move(points);
+            path.distances.push_back(0.f);
+            for(std::size_t i=1;i<path.shape.size();++i)
+                path.distances.push_back(path.distances.back()+length(path.shape[i]-path.shape[i-1]));
+            if(path.distances.back()>230.f)electricServices.push_back({std::move(path),type=='T'});
+        }
+    }
+}
+
 std::size_t Route::segment(float distance) const {
     auto upper=std::upper_bound(distances.begin(),distances.end(),distance);
     return std::size_t(std::clamp(upper-distances.begin()-1,std::ptrdiff_t{},std::ptrdiff_t(shape.size()-2)));
@@ -151,6 +183,25 @@ float Route::nearest(Point p,float near,float range) const {
 std::string Route::street(float at) const {
     auto p=std::upper_bound(streets.begin(),streets.end(),at,[](float n,const Street& s){return n<s.at;});
     return p==streets.begin()?"Новокузнецк":std::prev(p)->name;
+}
+
+Route Route::reversed() const {
+    Route result=*this;
+    const float total=distances.back();
+    std::swap(result.start,result.end);
+    std::reverse(result.shape.begin(),result.shape.end());
+    std::reverse(result.distances.begin(),result.distances.end());
+    for(auto& at:result.distances)at=total-at;
+    std::reverse(result.stops.begin(),result.stops.end());
+    for(auto& stop:result.stops)stop.at=total-stop.at;
+    result.streets.clear();
+    float boundary=total;
+    for(auto street=streets.rbegin();street!=streets.rend();++street) {
+        result.streets.push_back({total-boundary,street->name});
+        boundary=street->at;
+    }
+    if(boundary>0.f)result.streets.push_back({total-boundary,"Новокузнецк"});
+    return result;
 }
 
 const std::array<Bus,26> buses{{
@@ -194,7 +245,8 @@ bool doorBay(float length,bool cab,bool tail,int bay) {
     return (cab&&bay==count-1)||(bay==count/2&&length>7.f)||(tail&&bay==0&&length>9.9f);
 }
 float frontDoorWidth(float length) {return baySpacing(length)-.16f;}
-Trip::Trip(const Route& r,const Bus& b):route(r),bus(b),position(r.shape.front()),yaw(r.heading(0)),trailerYaw(yaw) {
+Trip::Trip(const Route& r,const Bus& b):route(r),bus(b),position(r.stops.front().road),yaw(r.heading(r.stops.front().at)),trailerYaw(yaw) {
+    progress=r.stops.front().at;
     position=position+rightOf(headingVector(yaw))*1.8f;
     lastProjection=position;
 }
